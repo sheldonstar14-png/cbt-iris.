@@ -4,19 +4,8 @@
    ========================================================= */
 
 import "./firebase-config.js";
-
-/* Engine dimuat secara aman: jika file engine hilang / error,
-   aplikasi tetap jalan memakai renderer cadangan di bawah. */
-async function safeImport(path) {
-  try {
-    return await import(path);
-  } catch (err) {
-    console.warn(`[CBT Iris] Gagal memuat ${path}, memakai renderer cadangan.`, err);
-    return {};
-  }
-}
-const CBTEngine = await safeImport("./engine-cbt.js");
-const PraktikumEngine = await safeImport("./engine-praktikum.js");
+import * as CBTEngine from "./engine-cbt.js";
+import * as PraktikumEngine from "./engine-praktikum.js";
 
 const ADMIN_EMAIL = "s.winanda14@gmail.com";
 
@@ -42,53 +31,95 @@ const STATE = {
   maxStreak: 0,
   timerSec: 0,
   timerInterval: null,
-  activeSessionId: null,
-
-  // internal guards
-  loadingModules: null,
-  selToken: 0
+  activeSessionId: null
 };
 
-/* Elemen yang tidak ada di HTML tidak lagi membuat script crash. */
-const _dummies = {};
-const $ = id => {
-  const el = document.getElementById(id);
-  if (el) return el;
-  if (!_dummies[id]) {
-    console.warn(`[CBT Iris] Elemen #${id} tidak ditemukan di HTML.`);
-    _dummies[id] = document.createElement("div");
+const $ = id => document.getElementById(id);
+
+/* =========================================================
+   ENGINE COMPATIBILITY ADAPTERS
+   ========================================================= */
+function invokeRenderCBT(container, q, ansState, isSubmitted, onDraftChange) {
+  const fn = CBTEngine.renderCBTEngine || CBTEngine.renderCBT || window.renderCBTEngine || window.renderCBT;
+  if (typeof fn === "function") {
+    fn(container, q, ansState, isSubmitted, onDraftChange);
   }
-  return _dummies[id];
-};
+}
 
-const MODAL_IDS = ["reportModal", "cheatModal", "confirmModal", "zoomModal"];
-function anyModalOpen() {
-  return MODAL_IDS.some(id => {
-    const el = document.getElementById(id);
-    return el && !el.classList.contains("hidden");
+function invokeEvaluateCBT(q, selectedKeys) {
+  const fn = CBTEngine.evaluateCBT || CBTEngine.gradeCBTAnswer || CBTEngine.gradeCBT || window.evaluateCBT || window.gradeCBTAnswer;
+  if (typeof fn === "function") {
+    const res = fn(q, selectedKeys);
+    if (res && typeof res === "object") return res;
+  }
+  const rawKeys = Array.isArray(q.correctAnswers) ? q.correctAnswers : [q.correctAnswer].filter(Boolean);
+  const expected = new Set(rawKeys.map(k => String(k).trim().toUpperCase()));
+  const chosen = new Set((selectedKeys || []).map(k => String(k).trim().toUpperCase()));
+  let hits = 0;
+  chosen.forEach(k => { if (expected.has(k)) hits++; });
+  const wrongPicks = chosen.size - hits;
+  if (expected.size > 0 && hits === expected.size && wrongPicks === 0) {
+    return { status: "correct", score: 1 };
+  }
+  if (hits > 0) {
+    const ratio = Math.max(0, (hits - wrongPicks * 0.5) / expected.size);
+    return { status: ratio > 0 ? "partial" : "wrong", score: ratio };
+  }
+  return { status: "wrong", score: 0 };
+}
+
+function invokeRenderPraktikum(container, q, ansState, isSubmitted) {
+  const fn = PraktikumEngine.renderPraktikumEngine || PraktikumEngine.renderPraktikum || window.renderPraktikumEngine || window.renderPraktikum;
+  if (typeof fn === "function") {
+    fn(container, q, ansState, isSubmitted);
+  }
+}
+
+function invokeEvaluatePraktikum(q, inputs) {
+  const fn = PraktikumEngine.evaluatePraktikum || PraktikumEngine.gradePraktikumAnswer || PraktikumEngine.gradePraktikum || window.evaluatePraktikum || window.gradePraktikumAnswer;
+  if (typeof fn === "function") {
+    const res = fn(q, inputs);
+    if (res && typeof res === "object") return res;
+  }
+  const slots = Array.isArray(q.praktikumSlots) ? q.praktikumSlots : [];
+  if (slots.length === 0) return { status: "wrong", score: 0 };
+  let matched = 0;
+  slots.forEach((slot, i) => {
+    const userVal = String((inputs || [])[i] || "").trim().toLowerCase();
+    const accepted = (slot.acceptedAnswers || []).map(a => String(a).trim().toLowerCase());
+    if (userVal && accepted.some(ans => userVal === ans || (ans.length >= 4 && userVal.includes(ans)))) {
+      matched++;
+    }
   });
+  const score = matched / slots.length;
+  return {
+    status: score === 1 ? "correct" : score > 0 ? "partial" : "wrong",
+    score
+  };
+}
+
+function isCurrentUserAdmin() {
+  return Boolean(
+    STATE.user &&
+    STATE.authMode === "google" &&
+    String(STATE.user.email || "").toLowerCase() === ADMIN_EMAIL
+  );
 }
 
 /* =========================================================
    UTILITIES (TOAST, ESCAPE, SHUFFLE, MODAL)
    ========================================================= */
 function escapeHTML(str = "") {
-  return String(str ?? "")
+  return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replace(/"/g, "&quot;");
 }
 
 function showToast(msg, type = "info") {
-  let box = document.getElementById("toastBox");
-  if (!box) {
-    box = document.createElement("div");
-    box.id = "toastBox";
-    box.className = "fixed bottom-4 left-1/2 -translate-x-1/2 z-[9999] flex flex-col gap-2 pointer-events-none";
-    document.body.appendChild(box);
-  }
+  const box = $("toastBox");
+  if (!box) return;
   const colors = {
     info: "bg-slate-800 text-white border-slate-700",
     success: "bg-emerald-600 text-white border-emerald-500",
@@ -121,13 +152,9 @@ function shuffleArray(arr) {
 }
 
 function showConfirm(title, msg, onYes) {
-  const modal = document.getElementById("confirmModal");
-  if (!modal) {
-    if (window.confirm(`${title}\n\n${msg}`) && typeof onYes === "function") onYes();
-    return;
-  }
   $("confirmTitle").textContent = title;
   $("confirmMsg").textContent = msg;
+  const modal = $("confirmModal");
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 
@@ -143,303 +170,14 @@ function showConfirm(title, msg, onYes) {
   };
 }
 
-function hideModal(id) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.classList.add("hidden");
-  el.classList.remove("flex");
-}
-
 function switchPage(pageId) {
   ["pageCover", "pageQuiz", "pageResult"].forEach(id => {
-    const el = document.getElementById(id);
+    const el = $(id);
     if (!el) return;
     if (id === pageId) el.classList.remove("hidden");
     else el.classList.add("hidden");
   });
   window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-/* =========================================================
-   ENGINE HELPERS (NORMALISASI SOAL & HASIL)
-   ========================================================= */
-const upperKey = k => String(k ?? "").trim().toUpperCase();
-
-function getCorrectKeys(q) {
-  const raw = Array.isArray(q.correctAnswers)
-    ? q.correctAnswers
-    : [q.correctAnswer ?? q.answer].filter(v => v !== undefined && v !== null && v !== "");
-  return raw.map(upperKey).filter(Boolean);
-}
-
-function normalizeOptions(q) {
-  const src = q.options ?? q.choices ?? q.answers ?? [];
-  const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
-  if (Array.isArray(src)) {
-    return src.map((o, i) => {
-      if (o && typeof o === "object") {
-        return {
-          key: upperKey(o.key ?? o.id ?? o.label ?? letters[i]),
-          text: String(o.text ?? o.value ?? o.content ?? "")
-        };
-      }
-      return { key: letters[i] || String(i + 1), text: String(o ?? "") };
-    });
-  }
-  if (src && typeof src === "object") {
-    return Object.entries(src).map(([k, v]) => ({
-      key: upperKey(k),
-      text: typeof v === "object" && v ? String(v.text ?? v.value ?? "") : String(v ?? "")
-    }));
-  }
-  return [];
-}
-
-function sanitizeEval(res, fallbackStatus = "wrong") {
-  const valid = ["correct", "partial", "wrong"];
-  let score = Number(res?.score);
-  if (!Number.isFinite(score)) {
-    score = res?.status === "correct" ? 1 : res?.status === "partial" ? 0.5 : 0;
-  }
-  score = Math.min(1, Math.max(0, score));
-  let status = valid.includes(res?.status) ? res.status : null;
-  if (!status) status = score >= 1 ? "correct" : score > 0 ? "partial" : fallbackStatus;
-  return {
-    status,
-    score,
-    slotResults: Array.isArray(res?.slotResults) ? res.slotResults : null
-  };
-}
-
-function pickFn(mod, names) {
-  for (const n of names) {
-    if (typeof mod?.[n] === "function") return mod[n];
-  }
-  for (const n of names) {
-    if (typeof window[n] === "function") return window[n];
-  }
-  return null;
-}
-
-/* =========================================================
-   FALLBACK RENDERERS (dipakai bila engine tidak tersedia / error)
-   ========================================================= */
-function fallbackRenderCBT(container, q, ansState = {}, isSubmitted = false) {
-  const opts = normalizeOptions(q);
-  const correct = new Set(getCorrectKeys(q));
-  const multi = correct.size > 1;
-  const selected = new Set((ansState.selected || []).map(upperKey));
-
-  container.innerHTML = "";
-
-  if (q.imageUrl) {
-    const img = document.createElement("img");
-    img.src = q.imageUrl;
-    img.alt = "Gambar soal";
-    img.className = "max-h-72 rounded-xl border border-slate-200 dark:border-slate-700 object-contain mx-auto mb-3 cursor-zoom-in";
-    img.addEventListener("click", () => window.openZoomModal(q.imageUrl));
-    container.appendChild(img);
-  }
-  if (q.vignette) {
-    const v = document.createElement("div");
-    v.className = "vignette-text text-base leading-relaxed text-slate-800 dark:text-slate-100 whitespace-pre-line mb-3";
-    v.textContent = q.vignette;
-    container.appendChild(v);
-  }
-  if (q.question) {
-    const p = document.createElement("p");
-    p.className = "font-semibold text-sm sm:text-base text-slate-900 dark:text-white mb-3 whitespace-pre-line";
-    p.textContent = q.question;
-    container.appendChild(p);
-  }
-  if (multi && !isSubmitted) {
-    const hint = document.createElement("p");
-    hint.className = "text-[11px] font-semibold text-brand-600 dark:text-brand-400 mb-2";
-    hint.textContent = "Pilih lebih dari satu jawaban.";
-    container.appendChild(hint);
-  }
-
-  const list = document.createElement("div");
-  list.className = "space-y-2";
-  container.appendChild(list);
-
-  const paint = btn => {
-    const key = btn.dataset.optKey;
-    const isSel = btn.dataset.selected === "true";
-    let cls = "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40 hover:border-brand-400";
-    if (isSubmitted) {
-      if (correct.has(key)) cls = "border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30";
-      else if (isSel) cls = "border-rose-500 bg-rose-50 dark:bg-rose-900/30";
-    } else if (isSel) {
-      cls = "border-brand-500 bg-brand-50 dark:bg-brand-900/30";
-    }
-    btn.className = `cbt-opt w-full text-left flex items-start gap-3 rounded-xl border-2 p-3 text-sm transition ${cls}`;
-  };
-
-  opts.forEach(o => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.dataset.optKey = o.key;
-    btn.dataset.selected = selected.has(o.key) ? "true" : "false";
-    btn.innerHTML = `<span class="font-display font-bold w-6 shrink-0">${escapeHTML(o.key)}.</span><span class="flex-1">${escapeHTML(o.text)}</span>`;
-    paint(btn);
-    btn.addEventListener("click", () => {
-      if (isSubmitted) return;
-      if (multi) {
-        btn.dataset.selected = btn.dataset.selected === "true" ? "false" : "true";
-      } else {
-        list.querySelectorAll(".cbt-opt").forEach(b => { b.dataset.selected = "false"; });
-        btn.dataset.selected = "true";
-      }
-      list.querySelectorAll(".cbt-opt").forEach(paint);
-    });
-    list.appendChild(btn);
-  });
-}
-
-function fallbackRenderPraktikum(container, q, ansState = {}, isSubmitted = false) {
-  const slots = Array.isArray(q.praktikumSlots) ? q.praktikumSlots : [];
-  const inputs = Array.isArray(ansState.inputs) ? ansState.inputs : [];
-  const results = Array.isArray(ansState.slotResults) ? ansState.slotResults : null;
-
-  container.innerHTML = "";
-
-  if (q.imageUrl) {
-    const img = document.createElement("img");
-    img.src = q.imageUrl;
-    img.alt = "Preparat";
-    img.className = "max-h-80 rounded-xl border border-slate-200 dark:border-slate-700 object-contain mx-auto mb-3 cursor-zoom-in";
-    img.addEventListener("click", () => window.openZoomModal(q.imageUrl));
-    container.appendChild(img);
-  }
-  const text = q.vignette || q.question;
-  if (text) {
-    const v = document.createElement("div");
-    v.className = "vignette-text text-base leading-relaxed text-slate-800 dark:text-slate-100 whitespace-pre-line mb-3";
-    v.textContent = text;
-    container.appendChild(v);
-  }
-
-  const wrap = document.createElement("div");
-  wrap.className = "space-y-3";
-  slots.forEach((slot, i) => {
-    const row = document.createElement("label");
-    row.className = "block";
-    const lab = document.createElement("span");
-    lab.className = "block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1";
-    lab.textContent = slot.label || `Isian ${i + 1}`;
-    const inp = document.createElement("input");
-    inp.type = "text";
-    inp.className = "prak-input w-full rounded-xl border-2 px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500/40";
-    inp.value = inputs[i] || "";
-    inp.disabled = isSubmitted;
-    inp.autocomplete = "off";
-    let border = "border-slate-200 dark:border-slate-700";
-    if (isSubmitted && results) {
-      const r = results[i];
-      const ok = r === true || r?.correct === true || r?.status === "correct";
-      border = ok ? "border-emerald-500" : "border-rose-500";
-    }
-    inp.className += " " + border;
-    row.appendChild(lab);
-    row.appendChild(inp);
-    wrap.appendChild(row);
-  });
-  container.appendChild(wrap);
-}
-
-/* =========================================================
-   ENGINE COMPATIBILITY ADAPTERS
-   ========================================================= */
-function invokeRenderCBT(container, q, ansState, isSubmitted, onDraftChange) {
-  const fn = pickFn(CBTEngine, ["renderCBTEngine", "renderCBT"]);
-  if (fn) {
-    try {
-      fn(container, q, ansState, isSubmitted, onDraftChange);
-      return;
-    } catch (err) {
-      console.error("[CBT Iris] Engine CBT error, memakai renderer cadangan:", err);
-    }
-  }
-  fallbackRenderCBT(container, q, ansState, isSubmitted);
-}
-
-function invokeEvaluateCBT(q, selectedKeys) {
-  const fn = pickFn(CBTEngine, ["evaluateCBT", "gradeCBTAnswer", "gradeCBT"]);
-  if (fn) {
-    try {
-      const res = fn(q, selectedKeys);
-      if (res && typeof res === "object") return sanitizeEval(res);
-    } catch (err) {
-      console.error("[CBT Iris] Evaluasi CBT error, memakai penilai cadangan:", err);
-    }
-  }
-  const expected = new Set(getCorrectKeys(q));
-  const chosen = new Set((selectedKeys || []).map(upperKey));
-  let hits = 0;
-  chosen.forEach(k => { if (expected.has(k)) hits++; });
-  const wrongPicks = chosen.size - hits;
-  if (expected.size > 0 && hits === expected.size && wrongPicks === 0) {
-    return { status: "correct", score: 1, slotResults: null };
-  }
-  if (hits > 0) {
-    const ratio = Math.max(0, (hits - wrongPicks * 0.5) / expected.size);
-    return { status: ratio > 0 ? "partial" : "wrong", score: ratio, slotResults: null };
-  }
-  return { status: "wrong", score: 0, slotResults: null };
-}
-
-function invokeRenderPraktikum(container, q, ansState, isSubmitted) {
-  const fn = pickFn(PraktikumEngine, ["renderPraktikumEngine", "renderPraktikum"]);
-  if (fn) {
-    try {
-      fn(container, q, ansState, isSubmitted);
-      return;
-    } catch (err) {
-      console.error("[CBT Iris] Engine Praktikum error, memakai renderer cadangan:", err);
-    }
-  }
-  fallbackRenderPraktikum(container, q, ansState, isSubmitted);
-}
-
-function invokeEvaluatePraktikum(q, inputs) {
-  const fn = pickFn(PraktikumEngine, ["evaluatePraktikum", "gradePraktikumAnswer", "gradePraktikum"]);
-  if (fn) {
-    try {
-      const res = fn(q, inputs);
-      if (res && typeof res === "object") return sanitizeEval(res);
-    } catch (err) {
-      console.error("[CBT Iris] Evaluasi Praktikum error, memakai penilai cadangan:", err);
-    }
-  }
-  const slots = Array.isArray(q.praktikumSlots) ? q.praktikumSlots : [];
-  if (slots.length === 0) return { status: "wrong", score: 0, slotResults: null };
-  let matched = 0;
-  const slotResults = slots.map((slot, i) => {
-    const userVal = String((inputs || [])[i] || "").trim().toLowerCase();
-    const accepted = (slot.acceptedAnswers || []).map(a => String(a).trim().toLowerCase());
-    const ok = Boolean(userVal) && accepted.some(ans => userVal === ans || (ans.length >= 4 && userVal.includes(ans)));
-    if (ok) matched++;
-    return ok;
-  });
-  const score = matched / slots.length;
-  return {
-    status: score === 1 ? "correct" : score > 0 ? "partial" : "wrong",
-    score,
-    slotResults
-  };
-}
-
-function isCurrentUserAdmin() {
-  return Boolean(
-    STATE.user &&
-    STATE.authMode === "google" &&
-    String(STATE.user.email || "").toLowerCase() === ADMIN_EMAIL
-  );
-}
-
-function isPraktikumQuestion(q) {
-  return q.engineType === "praktikum" || STATE.selectedModule?.type === "praktikum";
 }
 
 /* =========================================================
@@ -451,7 +189,7 @@ function initTheme() {
   document.documentElement.classList.toggle("dark", isDark);
   $("themeIcon").className = isDark ? "fa-solid fa-sun text-sm text-amber-400" : "fa-solid fa-moon text-sm";
 
-  document.getElementById("themeToggle")?.addEventListener("click", () => {
+  $("themeToggle")?.addEventListener("click", () => {
     const nowDark = !document.documentElement.classList.contains("dark");
     document.documentElement.classList.toggle("dark", nowDark);
     localStorage.setItem("cbt_iris_theme", nowDark ? "dark" : "light");
@@ -462,8 +200,7 @@ function initTheme() {
 window.openZoomModal = function (src) {
   if (!src) return;
   $("zoomImageTarget").src = src;
-  const modal = document.getElementById("zoomModal");
-  if (!modal) return;
+  const modal = $("zoomModal");
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 };
@@ -474,7 +211,7 @@ window.openZoomModal = function (src) {
 function initAuth() {
   const { auth, sdk } = window.IrisFirebase;
 
-  document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
+  $("googleLoginBtn")?.addEventListener("click", async () => {
     try {
       const provider = new sdk.GoogleAuthProvider();
       await sdk.signInWithPopup(auth, provider);
@@ -485,13 +222,13 @@ function initAuth() {
     }
   });
 
-  document.getElementById("guestModeBtn")?.addEventListener("click", () => {
+  $("guestModeBtn")?.addEventListener("click", () => {
     STATE.authMode = "guest";
     renderAuthUI();
     showToast("Menggunakan mode Guest (tersimpan di browser ini).", "info");
   });
 
-  document.getElementById("logoutBtn")?.addEventListener("click", async () => {
+  $("logoutBtn")?.addEventListener("click", async () => {
     try {
       await sdk.signOut(auth);
       STATE.user = null;
@@ -523,15 +260,14 @@ function initAuth() {
 }
 
 function renderAuthUI() {
-  const guestBox = document.getElementById("authGuestBox");
-  const userBox = document.getElementById("authUserBox");
+  const guestBox = $("authGuestBox");
+  const userBox = $("authUserBox");
+  if (!guestBox || !userBox) return;
 
   const isAdmin = isCurrentUserAdmin();
   document.querySelectorAll(".adminOnlyLink").forEach(el => {
     el.classList.toggle("hidden", !isAdmin);
   });
-
-  if (!guestBox || !userBox) return;
 
   if (STATE.user && STATE.authMode === "google") {
     guestBox.classList.add("hidden");
@@ -548,43 +284,34 @@ function renderAuthUI() {
 /* =========================================================
    MODULES & TOPIC FILTER LOADER
    ========================================================= */
-function loadModulesFromFirestore() {
-  // Cegah pemanggilan ganda (bootstrap + onAuthStateChanged berjalan hampir bersamaan)
-  if (STATE.loadingModules) return STATE.loadingModules;
+async function loadModulesFromFirestore() {
+  const grid = $("moduleGrid");
+  if (!grid) return;
 
-  STATE.loadingModules = (async () => {
-    const grid = document.getElementById("moduleGrid");
-    if (!grid) return;
+  grid.innerHTML = `
+    <div class="col-span-full py-8 text-center text-slate-400 text-xs">
+      <i class="fa-solid fa-spinner fa-spin text-xl mb-2 text-brand-500"></i>
+      <p>Memuat daftar modul dari Cloud Firestore...</p>
+    </div>
+  `;
 
+  try {
+    const modules = await window.IrisDB.fetchModules();
+    STATE.modules = modules;
+    renderModulesGrid();
+  } catch (err) {
+    console.error("Gagal memuat modul:", err);
     grid.innerHTML = `
-      <div class="col-span-full py-8 text-center text-slate-400 text-xs">
-        <i class="fa-solid fa-spinner fa-spin text-xl mb-2 text-brand-500"></i>
-        <p>Memuat daftar modul dari Cloud Firestore...</p>
+      <div class="col-span-full rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 p-4 text-xs text-rose-700 dark:text-rose-300">
+        <p class="font-bold">Gagal terhubung ke Cloud Firestore</p>
+        <p class="mt-1">${escapeHTML(err.message || "Periksa koneksi internet atau aturan Firestore Rules.")}</p>
       </div>
     `;
-
-    try {
-      const modules = await window.IrisDB.fetchModules();
-      STATE.modules = modules;
-      renderModulesGrid();
-    } catch (err) {
-      console.error("Gagal memuat modul:", err);
-      grid.innerHTML = `
-        <div class="col-span-full rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 p-4 text-xs text-rose-700 dark:text-rose-300">
-          <p class="font-bold">Gagal terhubung ke Cloud Firestore</p>
-          <p class="mt-1">${escapeHTML(err.message || "Periksa koneksi internet atau aturan Firestore Rules.")}</p>
-        </div>
-      `;
-    }
-  })().finally(() => {
-    STATE.loadingModules = null;
-  });
-
-  return STATE.loadingModules;
+  }
 }
 
 function renderModulesGrid() {
-  const grid = document.getElementById("moduleGrid");
+  const grid = $("moduleGrid");
   if (!grid) return;
 
   if (STATE.modules.length === 0) {
@@ -647,7 +374,6 @@ function renderModulesGrid() {
 }
 
 async function selectModule(moduleId) {
-  const token = ++STATE.selToken;
   STATE.selectedModuleId = moduleId;
   STATE.selectedModule = STATE.modules.find(m => m.id === moduleId) || null;
 
@@ -666,7 +392,6 @@ async function selectModule(moduleId) {
 
   try {
     const questions = await window.IrisDB.fetchQuestionsByModule(moduleId);
-    if (token !== STATE.selToken) return; // pengguna sudah memilih modul lain
     STATE.allQuestions = questions;
 
     const topicMap = new Map();
@@ -704,10 +429,6 @@ async function selectModule(moduleId) {
     await renderSavedSessionsList();
   } catch (err) {
     console.error(err);
-    if (token === STATE.selToken) {
-      $("topicHint").textContent = "Gagal memuat soal";
-      box.innerHTML = `<p class="text-xs text-rose-500 py-2">Gagal memuat soal modul.</p>`;
-    }
     showToast("Gagal memuat soal modul: " + err.message, "error");
   }
 }
@@ -758,7 +479,7 @@ function initCoverControls() {
     });
   });
 
-  document.getElementById("selectAllTopics")?.addEventListener("click", () => {
+  $("selectAllTopics")?.addEventListener("click", () => {
     document.querySelectorAll(".topicCheckbox").forEach(cb => {
       cb.checked = true;
       STATE.selectedTopics.add(cb.value);
@@ -766,7 +487,7 @@ function initCoverControls() {
     updateSelectedCount();
   });
 
-  document.getElementById("clearAllTopics")?.addEventListener("click", () => {
+  $("clearAllTopics")?.addEventListener("click", () => {
     document.querySelectorAll(".topicCheckbox").forEach(cb => {
       cb.checked = false;
     });
@@ -774,7 +495,7 @@ function initCoverControls() {
     updateSelectedCount();
   });
 
-  document.getElementById("startBtn")?.addEventListener("click", () => {
+  $("startBtn")?.addEventListener("click", () => {
     const filtered = STATE.allQuestions.filter(q => STATE.selectedTopics.has((q.topic || "Umum").trim()));
     if (filtered.length === 0) {
       showToast("Pilih minimal 1 topik yang memiliki soal!", "warn");
@@ -783,9 +504,9 @@ function initCoverControls() {
     startNewSession(filtered);
   });
 
-  document.getElementById("resetAllBtn")?.addEventListener("click", () => {
+  $("resetAllBtn")?.addEventListener("click", () => {
     showConfirm("Reset Progres Lokal", "Hapus semua sesi tersimpan di perangkat ini?", () => {
-      try { localStorage.removeItem("cbt_iris_sessions"); } catch { /* abaikan */ }
+      localStorage.removeItem("cbt_iris_sessions");
       renderSavedSessionsList();
       showToast("Progres lokal berhasil dihapus.", "success");
     });
@@ -794,19 +515,14 @@ function initCoverControls() {
 
 function getLocalSessions() {
   try {
-    const parsed = JSON.parse(localStorage.getItem("cbt_iris_sessions") || "{}");
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return JSON.parse(localStorage.getItem("cbt_iris_sessions") || "{}");
   } catch {
     return {};
   }
 }
 
 function saveLocalSessions(obj) {
-  try {
-    localStorage.setItem("cbt_iris_sessions", JSON.stringify(obj));
-  } catch (err) {
-    console.warn("Gagal menyimpan sesi lokal:", err);
-  }
+  localStorage.setItem("cbt_iris_sessions", JSON.stringify(obj));
 }
 
 async function persistCurrentSession() {
@@ -815,7 +531,7 @@ async function persistCurrentSession() {
   STATE.activeSessionId = sessionId;
 
   const answeredCount = Object.values(STATE.answers).filter(a => a && a.submitted).length;
-  const raw = {
+  const payload = {
     sessionId,
     moduleId: STATE.selectedModuleId,
     moduleTitle: STATE.selectedModule?.title || "Modul",
@@ -834,8 +550,6 @@ async function persistCurrentSession() {
     totalCount: STATE.quizQuestions.length,
     updatedAt: Date.now()
   };
-  // Buang nilai undefined agar Firestore tidak menolak dokumen
-  const payload = JSON.parse(JSON.stringify(raw));
 
   const local = getLocalSessions();
   local[sessionId] = payload;
@@ -851,7 +565,7 @@ async function persistCurrentSession() {
 }
 
 async function renderSavedSessionsList() {
-  const wrap = document.getElementById("resumeSessionsWrap");
+  const wrap = $("resumeSessionsWrap");
   if (!wrap) return;
 
   let sessions = Object.values(getLocalSessions());
@@ -872,7 +586,6 @@ async function renderSavedSessionsList() {
     }
   }
 
-  sessions = sessions.filter(s => s && s.sessionId);
   sessions.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const topSessions = sessions.slice(0, 4);
 
@@ -892,7 +605,7 @@ async function renderSavedSessionsList() {
         <button type="button" data-resume-id="${escapeHTML(s.sessionId)}"
                 class="resumeBtn flex-1 text-left px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition">
           <div class="flex items-center justify-between text-xs font-bold text-amber-800 dark:text-amber-300">
-            <span class="truncate">${escapeHTML(s.moduleTitle || "Modul")}</span>
+            <span class="truncate">${escapeHTML(s.moduleTitle)}</span>
             <span class="ml-2 shrink-0">${s.answeredCount || 0}/${s.totalCount || 0}</span>
           </div>
           <p class="text-[10px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">
@@ -931,8 +644,7 @@ async function renderSavedSessionsList() {
 
 async function resumeSavedSession(sess) {
   try {
-    if (STATE.modules.length === 0) await loadModulesFromFirestore();
-    if (STATE.selectedModuleId !== sess.moduleId || STATE.allQuestions.length === 0) {
+    if (STATE.selectedModuleId !== sess.moduleId) {
       await selectModule(sess.moduleId);
     }
     const qMap = new Map(STATE.allQuestions.map(q => [q.id, q]));
@@ -947,13 +659,13 @@ async function resumeSavedSession(sess) {
     STATE.gamification = sess.gamification !== false;
     STATE.order = sess.order || "seq";
     STATE.quizQuestions = orderedQs;
-    STATE.idx = Math.max(0, Math.min(sess.idx || 0, orderedQs.length - 1));
+    STATE.idx = Math.min(sess.idx || 0, orderedQs.length - 1);
     STATE.answers = sess.answers || {};
     STATE.bookmarks = new Set(sess.bookmarks || []);
     STATE.energy = typeof sess.energy === "number" ? sess.energy : 100;
     STATE.streak = sess.streak || 0;
     STATE.maxStreak = sess.maxStreak || 0;
-    STATE.timerSec = sess.timerSec > 0 ? sess.timerSec : orderedQs.length * 60;
+    STATE.timerSec = sess.timerSec || orderedQs.length * 60;
 
     launchQuizUI();
     showToast("Sesi latihan dilanjutkan!", "success");
@@ -1016,7 +728,7 @@ function renderQuestion() {
 
   const ansState = STATE.answers[q.id] || {};
   const isSubmitted = Boolean(ansState.submitted);
-  const isPraktikum = isPraktikumQuestion(q);
+  const isPraktikum = q.engineType === "praktikum" || STATE.selectedModule?.type === "praktikum";
 
   $("qNumberBadge").textContent = STATE.idx + 1;
   $("qTopicLabel").textContent = `${STATE.selectedModule?.title || "Modul"} • ${q.topic || "Umum"}`;
@@ -1037,7 +749,10 @@ function renderQuestion() {
   if (isPraktikum) {
     invokeRenderPraktikum(container, q, ansState, isSubmitted);
   } else {
-    invokeRenderCBT(container, q, ansState, isSubmitted, () => captureDraft());
+    invokeRenderCBT(container, q, ansState, isSubmitted, () => {
+      const draft = readCurrentSelectionFromDOM(q, isPraktikum);
+      STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), ...draft };
+    });
   }
 
   // Navigation buttons
@@ -1067,18 +782,8 @@ function readCurrentSelectionFromDOM(q, isPraktikum) {
     return { inputs };
   }
   const selected = Array.from(document.querySelectorAll("#engineContainer .cbt-opt[data-selected='true']"))
-    .map(el => el.dataset.optKey)
-    .filter(Boolean);
+    .map(el => el.dataset.optKey);
   return { selected };
-}
-
-/* Simpan jawaban sementara (draft) agar tidak hilang saat pindah soal. */
-function captureDraft() {
-  const q = STATE.quizQuestions[STATE.idx];
-  if (!q) return;
-  if (STATE.answers[q.id]?.submitted) return;
-  const draft = readCurrentSelectionFromDOM(q, isPraktikumQuestion(q));
-  STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), ...draft };
 }
 
 function handleSubmitCurrentQuestion() {
@@ -1086,14 +791,14 @@ function handleSubmitCurrentQuestion() {
   if (!q) return;
   if (STATE.answers[q.id]?.submitted) return;
 
-  const isPraktikum = isPraktikumQuestion(q);
+  const isPraktikum = q.engineType === "praktikum" || STATE.selectedModule?.type === "praktikum";
   const draft = readCurrentSelectionFromDOM(q, isPraktikum);
 
   if (!isPraktikum && (!draft.selected || draft.selected.length === 0)) {
     showToast("Pilih minimal satu jawaban terlebih dahulu!", "warn");
     return;
   }
-  if (isPraktikum && (!draft.inputs || draft.inputs.every(v => !String(v).trim()))) {
+  if (isPraktikum && (!draft.inputs || draft.inputs.every(v => !v.trim()))) {
     showToast("Isi kolom identifikasi preparat terlebih dahulu!", "warn");
     return;
   }
@@ -1132,6 +837,7 @@ function handleSubmitCurrentQuestion() {
 
 function triggerEnergyPop() {
   const pop = $("energyPop");
+  if (!pop) return;
   pop.classList.remove("hidden");
   pop.classList.add("flex");
   setTimeout(() => {
@@ -1170,7 +876,7 @@ function buildExplanationHTML(q, ansState, isPraktikum) {
       </div>
     `).join("");
   } else {
-    const keys = getCorrectKeys(q);
+    const keys = Array.isArray(q.correctAnswers) ? q.correctAnswers : [q.correctAnswer].filter(Boolean);
     keySummary = `<p class="text-xs font-bold text-emerald-700 dark:text-emerald-300">Kunci Jawaban: ${escapeHTML(keys.join(", "))}</p>`;
   }
 
@@ -1245,7 +951,6 @@ function updateStatsAndPalette() {
 
   palette.querySelectorAll(".nav-pill").forEach(btn => {
     btn.addEventListener("click", () => {
-      captureDraft();
       STATE.idx = Number(btn.dataset.navIdx);
       renderQuestion();
     });
@@ -1253,33 +958,23 @@ function updateStatsAndPalette() {
 }
 
 function initQuizControls() {
-  // Delegasi event: simpan draft pilihan / isian setiap ada interaksi di area soal
-  const engineBox = document.getElementById("engineContainer");
-  if (engineBox) {
-    const scheduleCapture = () => setTimeout(captureDraft, 0);
-    engineBox.addEventListener("click", scheduleCapture);
-    engineBox.addEventListener("input", scheduleCapture);
-  }
-
-  document.getElementById("prevBtn")?.addEventListener("click", () => {
+  $("prevBtn")?.addEventListener("click", () => {
     if (STATE.idx > 0) {
-      captureDraft();
       STATE.idx--;
       renderQuestion();
     }
   });
 
-  document.getElementById("nextBtn")?.addEventListener("click", () => {
+  $("nextBtn")?.addEventListener("click", () => {
     if (STATE.idx < STATE.quizQuestions.length - 1) {
-      captureDraft();
       STATE.idx++;
       renderQuestion();
     }
   });
 
-  document.getElementById("submitBtn")?.addEventListener("click", handleSubmitCurrentQuestion);
+  $("submitBtn")?.addEventListener("click", handleSubmitCurrentQuestion);
 
-  document.getElementById("bookmarkBtn")?.addEventListener("click", () => {
+  $("bookmarkBtn")?.addEventListener("click", () => {
     const q = STATE.quizQuestions[STATE.idx];
     if (!q) return;
     if (STATE.bookmarks.has(q.id)) STATE.bookmarks.delete(q.id);
@@ -1288,7 +983,7 @@ function initQuizControls() {
     persistCurrentSession();
   });
 
-  document.getElementById("hintBtn")?.addEventListener("click", () => {
+  $("hintBtn")?.addEventListener("click", () => {
     const q = STATE.quizQuestions[STATE.idx];
     if (!q || !q.hint) return;
     const panel = $("hintPanel");
@@ -1304,23 +999,22 @@ function initQuizControls() {
     }
   });
 
-  document.getElementById("vignetteZoomBtn")?.addEventListener("click", () => {
+  $("vignetteZoomBtn")?.addEventListener("click", () => {
     const el = document.querySelector("#engineContainer .vignette-text");
     if (!el) return;
     el.classList.toggle("text-base");
     el.classList.toggle("text-lg");
   });
 
-  document.getElementById("pauseSaveBtn")?.addEventListener("click", async () => {
+  $("pauseSaveBtn")?.addEventListener("click", async () => {
     clearInterval(STATE.timerInterval);
-    captureDraft();
     await persistCurrentSession();
     switchPage("pageCover");
     await renderSavedSessionsList();
     showToast("Progres latihan berhasil disimpan.", "success");
   });
 
-  document.getElementById("finishBtn")?.addEventListener("click", () => {
+  $("finishBtn")?.addEventListener("click", () => {
     const unanswered = STATE.quizQuestions.filter(q => !STATE.answers[q.id]?.submitted).length;
     const msg = unanswered > 0
       ? `Masih ada ${unanswered} soal yang belum disubmit. Yakin ingin mengakhiri latihan?`
@@ -1330,13 +1024,10 @@ function initQuizControls() {
 
   // Keyboard shortcuts
   document.addEventListener("keydown", e => {
-    const quizPage = document.getElementById("pageQuiz");
-    if (!quizPage || quizPage.classList.contains("hidden")) return;
-    if (anyModalOpen()) return;
-
-    const active = document.activeElement;
-    if (active && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) {
-      if (e.key === "Enter" && !e.shiftKey && active.closest("#engineContainer")) {
+    if ($("pageQuiz").classList.contains("hidden")) return;
+    if (!$("reportModal").classList.contains("hidden")) return;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+      if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         handleSubmitCurrentQuestion();
       }
@@ -1351,11 +1042,11 @@ function initQuizControls() {
       e.preventDefault();
       handleSubmitCurrentQuestion();
     } else if (e.key === "ArrowRight") {
-      document.getElementById("nextBtn")?.click();
+      $("nextBtn")?.click();
     } else if (e.key === "ArrowLeft") {
-      document.getElementById("prevBtn")?.click();
+      $("prevBtn")?.click();
     } else if (key === "M") {
-      document.getElementById("bookmarkBtn")?.click();
+      $("bookmarkBtn")?.click();
     }
   });
 }
@@ -1414,7 +1105,7 @@ async function finishQuiz() {
   $("statStreak").textContent = STATE.maxStreak;
 
   $("topicAnalysis").innerHTML = Array.from(topicStats.entries()).map(([topic, st]) => {
-    const pct = st.total > 0 ? Math.round((st.scoreSum / st.total) * 100) : 0;
+    const pct = Math.round((st.scoreSum / st.total) * 100);
     const barColor = pct >= 80 ? "bg-emerald-500" : pct >= 60 ? "bg-amber-500" : "bg-rose-500";
     return `
       <div>
@@ -1430,7 +1121,7 @@ async function finishQuiz() {
   }).join("");
 
   $("resultReviewList").innerHTML = STATE.quizQuestions.map((q, idx) => {
-    const isPraktikum = isPraktikumQuestion(q);
+    const isPraktikum = q.engineType === "praktikum" || STATE.selectedModule?.type === "praktikum";
     const a = STATE.answers[q.id] || { status: "wrong", score: 0 };
     const statusBadge = !a.submitted
       ? `<span class="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">Kosong</span>`
@@ -1452,14 +1143,12 @@ async function finishQuiz() {
   }).join("");
 
   // Hapus sesi aktif karena sudah selesai
-  const finishedId = STATE.activeSessionId;
-  STATE.activeSessionId = null;
-  if (finishedId) {
+  if (STATE.activeSessionId) {
     const local = getLocalSessions();
-    delete local[finishedId];
+    delete local[STATE.activeSessionId];
     saveLocalSessions(local);
     if (STATE.user && STATE.authMode === "google") {
-      await window.IrisDB.deleteUserSession(STATE.user.uid, finishedId).catch(() => {});
+      await window.IrisDB.deleteUserSession(STATE.user.uid, STATE.activeSessionId).catch(() => {});
     }
   }
 
@@ -1467,11 +1156,11 @@ async function finishQuiz() {
 }
 
 function initResultControls() {
-  document.getElementById("retryAllBtn")?.addEventListener("click", () => {
+  $("retryAllBtn")?.addEventListener("click", () => {
     startNewSession(STATE.quizQuestions);
   });
 
-  document.getElementById("retryWrongBtn")?.addEventListener("click", () => {
+  $("retryWrongBtn")?.addEventListener("click", () => {
     const wrongQs = STATE.quizQuestions.filter(q => STATE.answers[q.id]?.status !== "correct");
     if (wrongQs.length === 0) {
       showToast("Semua soal sudah dijawab benar!", "success");
@@ -1480,17 +1169,15 @@ function initResultControls() {
     startNewSession(wrongQs);
   });
 
-  document.getElementById("exportWrongBtn")?.addEventListener("click", () => {
+  $("exportWrongBtn")?.addEventListener("click", () => {
     const wrongQs = STATE.quizQuestions.filter(q => STATE.answers[q.id]?.status !== "correct");
     if (wrongQs.length === 0) {
       showToast("Tidak ada soal salah untuk diekspor.", "info");
       return;
     }
     const text = wrongQs.map((q, i) => {
-      const keys = isPraktikumQuestion(q)
-        ? (q.praktikumSlots || []).map(s => `${s.label || "Isian"}: ${(s.acceptedAnswers || []).join(" / ")}`).join("; ")
-        : getCorrectKeys(q).join(", ");
-      return `${i + 1}. [${q.topic || "Umum"}] ${q.question || q.vignette || ""}\n   Kunci: ${keys || "-"}\n   Pembahasan: ${q.explanation || "-"}`;
+      const keys = Array.isArray(q.correctAnswers) ? q.correctAnswers.join(", ") : (q.correctAnswer || "-");
+      return `${i + 1}. [${q.topic || "Umum"}] ${q.question || q.vignette || ""}\n   Kunci: ${keys}\n   Pembahasan: ${q.explanation || "-"}`;
     }).join("\n\n");
 
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
@@ -1498,42 +1185,42 @@ function initResultControls() {
     const a = document.createElement("a");
     a.href = url;
     a.download = `Soal_Salah_${(STATE.selectedModule?.title || "CBT_Iris").replace(/\s+/g, "_")}.txt`;
-    document.body.appendChild(a);
     a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    URL.revokeObjectURL(url);
     showToast("Daftar soal salah berhasil diunduh (.txt).", "success");
   });
 
-  document.getElementById("downloadPdfBtn")?.addEventListener("click", () => {
+  $("downloadPdfBtn")?.addEventListener("click", () => {
     window.print();
   });
 
-  document.getElementById("backToCoverBtn")?.addEventListener("click", async () => {
+  $("backToCoverBtn")?.addEventListener("click", async () => {
     switchPage("pageCover");
     await renderSavedSessionsList();
   });
 }
 
 /* =========================================================
-   REPORT MODAL, CHEAT SHEET MODAL & ZOOM MODAL
+   REPORT MODAL & CHEAT SHEET MODAL
    ========================================================= */
 function initModals() {
-  document.getElementById("reportBtn")?.addEventListener("click", () => {
+  $("reportBtn")?.addEventListener("click", () => {
     const q = STATE.quizQuestions[STATE.idx];
     if (!q) return;
     $("reportQuestionId").value = q.id;
     $("reportQuestionPreview").textContent = q.question || q.vignette || "(Soal Bergambar)";
     $("reportDesc").value = "";
-    const modal = document.getElementById("reportModal");
-    if (!modal) return;
+    const modal = $("reportModal");
     modal.classList.remove("hidden");
     modal.classList.add("flex");
   });
 
-  document.getElementById("closeReportBtn")?.addEventListener("click", () => hideModal("reportModal"));
+  $("closeReportBtn")?.addEventListener("click", () => {
+    $("reportModal").classList.add("hidden");
+    $("reportModal").classList.remove("flex");
+  });
 
-  document.getElementById("submitReportBtn")?.addEventListener("click", async () => {
+  $("submitReportBtn")?.addEventListener("click", async () => {
     const q = STATE.quizQuestions[STATE.idx];
     if (!q) return;
     const desc = $("reportDesc").value.trim();
@@ -1547,20 +1234,21 @@ function initModals() {
         moduleId: STATE.selectedModuleId,
         moduleTitle: STATE.selectedModule?.title || "Modul",
         questionId: q.id,
-        questionPreview: String(q.question || q.vignette || "").slice(0, 140),
-        category: $("reportType").value || "lainnya",
+        questionPreview: (q.question || q.vignette || "").slice(0, 140),
+        category: $("reportType").value,
         reporterName: $("reportName").value.trim() || STATE.user?.displayName || "Anonim",
         reporterEmail: STATE.user?.email || "",
         description: desc
       });
-      hideModal("reportModal");
+      $("reportModal").classList.add("hidden");
+      $("reportModal").classList.remove("flex");
       showToast("Laporan terkirim ke Admin. Terima kasih!", "success");
     } catch (err) {
       showToast("Gagal mengirim laporan: " + err.message, "error");
     }
   });
 
-  document.getElementById("cheatSheetBtn")?.addEventListener("click", () => {
+  $("cheatSheetBtn")?.addEventListener("click", () => {
     const content = $("cheatContent");
     const items = STATE.allQuestions.filter(q => q.mnemonic || q.buzzword);
     $("cheatTitle").innerHTML = `<i class="fa-solid fa-bolt"></i> Cheat Sheet (${escapeHTML(STATE.selectedModule?.title || "Modul")})`;
@@ -1578,43 +1266,26 @@ function initModals() {
       `).join("");
     }
 
-    const modal = document.getElementById("cheatModal");
-    if (!modal) return;
+    const modal = $("cheatModal");
     modal.classList.remove("hidden");
     modal.classList.add("flex");
   });
 
-  document.getElementById("closeCheatBtn")?.addEventListener("click", () => hideModal("cheatModal"));
-
-  // Zoom gambar: klik di mana saja / tombol close / Escape untuk menutup
-  document.getElementById("zoomModal")?.addEventListener("click", () => hideModal("zoomModal"));
-  document.getElementById("closeZoomBtn")?.addEventListener("click", () => hideModal("zoomModal"));
-
-  document.addEventListener("keydown", e => {
-    if (e.key === "Escape") MODAL_IDS.forEach(hideModal);
+  $("closeCheatBtn")?.addEventListener("click", () => {
+    $("cheatModal").classList.add("hidden");
+    $("cheatModal").classList.remove("flex");
   });
 }
 
 /* =========================================================
    BOOTSTRAP
    ========================================================= */
-async function boot() {
-  try {
-    initTheme();
-    initCoverControls();
-    initQuizControls();
-    initResultControls();
-    initModals();
-    initAuth();
-    await loadModulesFromFirestore();
-  } catch (err) {
-    console.error("[CBT Iris] Gagal inisialisasi aplikasi:", err);
-    showToast("Gagal menginisialisasi aplikasi: " + (err.message || ""), "error");
-  }
-}
-
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", boot);
-} else {
-  boot();
-}
+document.addEventListener("DOMContentLoaded", async () => {
+  initTheme();
+  initAuth();
+  initCoverControls();
+  initQuizControls();
+  initResultControls();
+  initModals();
+  await loadModulesFromFirestore();
+});
