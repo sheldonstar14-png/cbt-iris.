@@ -1,11 +1,12 @@
 // ============================================================================
-// CBT IRIS — PRAKTIKUM QUESTION RENDERER (PREPARAT ZOOM & DYNAMIC 1..N FIELDS)
+// CBT IRIS — ENGINE PRAKTIKUM (FOTO PREPARAT + ISIAN 1..N KOLOM + PENILAIAN)
+// Skema slot (hasil admin-importer):
+//   praktikumSlots: [{ label, acceptedAnswers:[...], matchMode:"strict"|"keyword" }]
+// Fallback: fields[].accepted_answers (skema lama) atau acceptedAnswers tunggal.
 // ============================================================================
 
-import { STATE } from "./state.js";
-import { buildStructuredExplanationHTML, escapeHTML } from "./engine-cbt.js";
+import { escapeHTML, getQuestionText, getImageUrl, imageBlockHTML, bindImageFallbacks } from "./engine-cbt.js";
 
-// Warna aksen berurutan untuk tiap kotak jawaban dinamis
 const FIELD_ACCENTS = [
   { text: "text-teal-600 dark:text-teal-400", border: "focus:border-teal-500", icon: "fa-dna" },
   { text: "text-blue-600 dark:text-blue-400", border: "focus:border-blue-500", icon: "fa-layer-group" },
@@ -13,165 +14,185 @@ const FIELD_ACCENTS = [
   { text: "text-amber-600 dark:text-amber-400", border: "focus:border-amber-500", icon: "fa-tag" }
 ];
 
-export function getNormalizedFields(question) {
-  if (Array.isArray(question.fields) && question.fields.length > 0) {
-    return question.fields.map((f, idx) => ({
-      key: f.key || `field_${idx}`,
-      label: f.label || `Kolom ${idx + 1}`,
-      placeholder: f.placeholder || `Isi ${f.label || "jawaban"} di sini...`,
-      input_type: f.input_type || "text",
-      match_mode: f.match_mode || "strict",
-      accepted_answers: f.accepted_answers || []
-    }));
+// ---------------------------------------------------------------------------
+// NORMALISASI SLOT
+// ---------------------------------------------------------------------------
+
+export function getPraktikumSlots(q) {
+  let raw = null;
+  if (Array.isArray(q?.praktikumSlots) && q.praktikumSlots.length) raw = q.praktikumSlots;
+  else if (Array.isArray(q?.slots) && q.slots.length) raw = q.slots;
+  else if (Array.isArray(q?.fields) && q.fields.length) raw = q.fields;
+  if (!raw) {
+    raw = [{ label: "Identifikasi Preparat", acceptedAnswers: q?.acceptedAnswers ?? q?.accepted_answers ?? q?.answer ?? [] }];
   }
 
-  // Fallback jika soal praktikum hanya punya 1 jawaban sederhana
-  return [
-    {
-      key: "jawaban",
-      label: "Identifikasi / Jawaban",
-      placeholder: "Ketik jawaban identifikasi preparat...",
-      input_type: "text",
-      match_mode: "strict",
-      accepted_answers: question.accepted_answers || []
-    }
-  ];
+  return raw.map((s, i) => {
+    const acc = s?.acceptedAnswers ?? s?.accepted_answers ?? s?.answer ?? [];
+    const list = Array.isArray(acc) ? acc : String(acc).split("|");
+    const mm = String(s?.matchMode || s?.match_mode || "").toLowerCase();
+    return {
+      label: String(s?.label || `Isian ${i + 1}`),
+      placeholder: String(s?.placeholder || ""),
+      multiline: s?.input_type === "textarea" || s?.multiline === true,
+      matchMode: mm === "keyword" ? "keyword" : "strict",
+      acceptedAnswers: list.map(x => String(x).trim()).filter(Boolean)
+    };
+  });
 }
 
-// ============================================================================
-// RENDER SOAL PRAKTIKUM KE CONTAINER UTAMA
-// ============================================================================
+// ---------------------------------------------------------------------------
+// PENILAIAN: toleransi ejaan (Levenshtein) untuk "strict",
+// pencarian kata kunci (substring) untuk "keyword".
+// ---------------------------------------------------------------------------
 
-export function renderPraktikumQuestion(question, existingAnswer, callbacks) {
-  const container = document.getElementById("engineContainer");
+export function normalizeText(s) {
+  return String(s ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function fuzzyEquals(user, accepted) {
+  if (!user || !accepted) return false;
+  if (user === accepted) return true;
+  const len = accepted.length;
+  const tolerance = len <= 4 ? 0 : len <= 8 ? 1 : len <= 14 ? 2 : 3;
+  return levenshtein(user, accepted) <= tolerance;
+}
+
+function matchSlot(slot, userRaw) {
+  const user = normalizeText(userRaw);
+  if (!user) return false;
+  const accepted = slot.acceptedAnswers.map(normalizeText).filter(Boolean);
+  if (slot.matchMode === "keyword") return accepted.some(k => user.includes(k));
+  return accepted.some(a => fuzzyEquals(user, a));
+}
+
+// → { status:"correct"|"partial"|"wrong", score:0..1, slotResults:[...] }
+export function evaluatePraktikum(q, inputs) {
+  const slots = getPraktikumSlots(q);
+  const slotResults = slots.map((slot, i) => {
+    const userValue = String(inputs?.[i] ?? "").trim();
+    return {
+      label: slot.label,
+      userValue,
+      isCorrect: matchSlot(slot, userValue),
+      primaryAnswer: slot.acceptedAnswers.join(" / ") || "-"
+    };
+  });
+  const correct = slotResults.filter(r => r.isCorrect).length;
+  const total = slotResults.length || 1;
+  const status = slotResults.length > 0 && correct === slotResults.length ? "correct" : correct > 0 ? "partial" : "wrong";
+  return { status, score: correct / total, slotResults };
+}
+
+// ---------------------------------------------------------------------------
+// RENDER SOAL PRAKTIKUM
+//   submitted : isian dikunci
+//   reveal    : tampilkan benar/salah per kolom (mode instan setelah submit)
+//   onChange  : (inputs[]) => void   (dipanggil tiap mengetik, tanpa re-render)
+//   onClear   : () => void
+// ---------------------------------------------------------------------------
+
+export function renderPraktikumEngine(container, q, ans, { submitted = false, reveal = false, onChange, onClear } = {}) {
   if (!container) return;
 
-  const fields = getNormalizedFields(question);
-  const savedValues = existingAnswer?.fieldValues || {};
-  const isLocked = Boolean(existingAnswer?.graded && STATE.mode === "instant");
-  const fieldResults = existingAnswer?.grade?.fieldResults || {};
+  const slots = getPraktikumSlots(q);
+  const inputs = Array.isArray(ans?.inputs) ? ans.inputs : [];
+  const results = Array.isArray(ans?.slotResults) ? ans.slotResults : [];
+  const imageUrl = getImageUrl(q);
 
-  // Render area gambar preparat
-  const hasImage = Boolean(question.image_url && String(question.image_url).trim() !== "");
-  const imageAreaHTML = hasImage
-    ? `
-      <div class="relative bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center overflow-hidden min-h-[280px] sm:min-h-[360px] max-h-[65vh] p-2">
-        <img id="praktikumPreparatImg"
-             src="${escapeHTML(question.image_url)}"
-             alt="Preparat Praktikum"
-             onerror="this.closest('#praktikumImageFrame').innerHTML = window.renderMissingImagePlaceholder();"
-             class="max-w-full max-h-[62vh] object-contain rounded-lg cursor-zoom-in transition-transform hover:scale-[1.01]"
-             onclick="window.openZoomModal('${escapeHTML(question.image_url)}')">
-      </div>
-    `
-    : `
-      <div class="bg-amber-50 dark:bg-amber-950/30 rounded-xl border-2 border-dashed border-amber-300 dark:border-amber-800 p-8 text-center min-h-[260px] flex flex-col items-center justify-center">
-        <i class="fa-regular fa-image text-4xl text-amber-500 mb-2"></i>
-        <p class="font-display font-bold text-sm text-amber-800 dark:text-amber-200">Gambar Preparat Belum Tersedia</p>
-        <p class="text-xs text-amber-700 dark:text-amber-300 mt-1 max-w-xs">Jika gambar pada soal ini belum terinput atau rusak, silakan laporkan agar segera diperbaiki.</p>
-        <button type="button" onclick="window.openReportModalWithPreset('Gambar Tidak Muncul')"
-                class="mt-3 px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition flex items-center gap-1.5">
-          <i class="fa-solid fa-triangle-exclamation"></i> Laporkan Gambar Kosong
-        </button>
-      </div>
-    `;
+  const imageAreaHTML = imageUrl
+    ? imageBlockHTML(imageUrl, "max-h-[62vh] min-h-[220px]")
+    : `<div class="bg-amber-50 dark:bg-amber-950/30 rounded-xl border-2 border-dashed border-amber-300 dark:border-amber-800 p-8 text-center min-h-[260px] flex flex-col items-center justify-center">
+         <i class="fa-regular fa-image text-4xl text-amber-500 mb-2"></i>
+         <p class="font-display font-bold text-sm text-amber-800 dark:text-amber-200">Gambar Preparat Belum Tersedia</p>
+         <p class="text-xs text-amber-700 dark:text-amber-300 mt-1 max-w-xs">Jika gambar pada soal ini belum terinput atau rusak, silakan laporkan agar segera diperbaiki.</p>
+         <button type="button" data-report-preset="Gambar Tidak Muncul"
+                 class="mt-3 px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition flex items-center gap-1.5">
+           <i class="fa-solid fa-triangle-exclamation"></i> Laporkan Gambar Kosong
+         </button>
+       </div>`;
 
-  // Render kotak isian dinamis (1 kolom, 3 kolom, atau N kolom)
-  const fieldsHTML = fields
-    .map((field, idx) => {
+  const fieldsHTML = slots
+    .map((slot, idx) => {
       const accent = FIELD_ACCENTS[idx % FIELD_ACCENTS.length];
-      const currentVal = savedValues[field.key] || "";
-      const res = fieldResults[field.key];
+      const value = inputs[idx] ?? "";
+      const res = reveal ? results[idx] : null;
 
-      let borderStateClass = `border-slate-200 dark:border-slate-700 ${accent.border}`;
-      let statusBadge = "";
-
-      if (isLocked && res) {
+      let borderState = `border-slate-200 dark:border-slate-700 ${accent.border}`;
+      let badge = "";
+      if (res) {
         if (res.isCorrect) {
-          borderStateClass = "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30";
-          statusBadge = `<span class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1"><i class="fa-solid fa-circle-check"></i> Tepat</span>`;
+          borderState = "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30";
+          badge = `<span class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1"><i class="fa-solid fa-circle-check"></i> Tepat</span>`;
         } else {
-          borderStateClass = "border-rose-500 bg-rose-50/50 dark:bg-rose-950/30";
-          statusBadge = `<span class="text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1"><i class="fa-solid fa-circle-xmark"></i> Kunci: ${escapeHTML(res.primaryAnswer)}</span>`;
+          borderState = "border-rose-500 bg-rose-50/50 dark:bg-rose-950/30";
+          badge = `<span class="text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1"><i class="fa-solid fa-circle-xmark"></i> Kunci: ${escapeHTML(res.primaryAnswer)}</span>`;
         }
       }
 
-      const modeHint =
-        field.match_mode === "keyword"
-          ? `<span class="text-[10px] text-slate-400 font-normal">(kata kunci / deskripsi)</span>`
-          : "";
+      const hint = slot.matchMode === "keyword" ? `<span class="text-[10px] text-slate-400 font-normal">(kata kunci / deskripsi)</span>` : "";
+      const placeholder = slot.placeholder || `Isi ${slot.label.toLowerCase()} di sini...`;
+      const common = `data-slot-idx="${idx}" ${submitted ? "disabled" : ""} placeholder="${escapeHTML(placeholder)}"
+        class="prak-input w-full px-3.5 py-2.5 rounded-xl border-2 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-100 focus:outline-none transition ${borderState}"`;
 
-      const inputElement =
-        field.input_type === "textarea"
-          ? `<textarea data-field-key="${escapeHTML(field.key)}"
-                       rows="3"
-                       ${isLocked ? "disabled" : ""}
-                       placeholder="${escapeHTML(field.placeholder)}"
-                       class="praktikum-field-input w-full px-3.5 py-2.5 rounded-xl border-2 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-100 focus:outline-none transition resize-none ${borderStateClass}">${escapeHTML(currentVal)}</textarea>`
-          : `<input type="text"
-                    data-field-key="${escapeHTML(field.key)}"
-                    value="${escapeHTML(currentVal)}"
-                    ${isLocked ? "disabled" : ""}
-                    placeholder="${escapeHTML(field.placeholder)}"
-                    class="praktikum-field-input w-full px-3.5 py-2.5 rounded-xl border-2 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-100 focus:outline-none transition ${borderStateClass}">`;
+      const inputEl = slot.multiline
+        ? `<textarea ${common} rows="3">${escapeHTML(value)}</textarea>`
+        : `<input type="text" ${common} value="${escapeHTML(value)}" autocomplete="off" autocapitalize="off" spellcheck="false" />`;
 
       return `
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <label class="text-xs font-bold ${accent.text} flex items-center gap-1.5">
-              <i class="fa-solid ${accent.icon}"></i>
-              <span>${escapeHTML(field.label)}</span>
-              ${modeHint}
+              <i class="fa-solid ${accent.icon}"></i><span>${escapeHTML(slot.label)}</span>${hint}
             </label>
-            ${statusBadge}
+            ${badge}
           </div>
-          ${inputElement}
-        </div>
-      `;
+          ${inputEl}
+        </div>`;
     })
     .join("");
 
   container.innerHTML = `
     <div class="p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-      <!-- Kiri: Panel Foto Preparat -->
       <div class="md:col-span-6 space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <i class="fa-solid fa-microscope text-medi-500"></i> Foto Preparat / Objek
-          </span>
-          ${
-            hasImage
-              ? `<button type="button" onclick="window.openZoomModal('${escapeHTML(question.image_url)}')"
-                         class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition flex items-center gap-1">
-                   <i class="fa-solid fa-magnifying-glass-plus"></i> Perbesar
-                 </button>`
-              : ""
-          }
-        </div>
-        <div id="praktikumImageFrame">
-          ${imageAreaHTML}
-        </div>
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <i class="fa-solid fa-microscope text-medi-500"></i> Foto Preparat / Objek
+        </span>
+        <div>${imageAreaHTML}</div>
       </div>
 
-      <!-- Kanan: Instruksi & Kotak Jawaban Dinamis -->
       <div class="md:col-span-6 space-y-4">
         <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5">
-          <div class="flex items-center justify-between mb-1">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-medi-600 dark:text-medi-400">
-              Instruksi Praktikum (${fields.length} Kolom Isian)
-            </span>
-          </div>
-          <p id="vignetteText" class="vignette-zoom text-sm sm:text-[15px] font-medium text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line">${escapeHTML(
-            question.vignette || "Identifikasi preparat pada gambar dan lengkapi kolom jawaban di bawah."
+          <span class="text-[11px] font-bold uppercase tracking-wider text-medi-600 dark:text-medi-400">Instruksi Praktikum (${slots.length} Kolom Isian)</span>
+          <p id="vignetteText" class="vignette-zoom mt-1 text-sm sm:text-[15px] font-medium text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line">${escapeHTML(
+            getQuestionText(q) || "Identifikasi preparat pada gambar dan lengkapi kolom jawaban di bawah."
           )}</p>
         </div>
-
-        <div id="praktikumFieldsWrap" class="space-y-3">
-          ${fieldsHTML}
-        </div>
-
+        <div class="space-y-3">${fieldsHTML}</div>
         ${
-          !isLocked
+          !submitted
             ? `<div class="flex justify-end">
                  <button type="button" id="clearPraktikumInputsBtn"
                          class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition flex items-center gap-1.5">
@@ -181,108 +202,24 @@ export function renderPraktikumQuestion(question, existingAnswer, callbacks) {
             : ""
         }
       </div>
-    </div>
-  `;
+    </div>`;
 
-  // Listener untuk tombol kosongkan isian
-  const clearBtn = document.getElementById("clearPraktikumInputsBtn");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      container.querySelectorAll(".praktikum-field-input").forEach(el => {
-        el.value = "";
+  if (!submitted) {
+    container.querySelectorAll(".prak-input").forEach(el => {
+      el.addEventListener("input", () => {
+        if (typeof onChange === "function") onChange(collectPraktikumInputs(container));
       });
-      if (callbacks?.onClearFields) callbacks.onClearFields();
+    });
+    container.querySelector("#clearPraktikumInputsBtn")?.addEventListener("click", () => {
+      if (typeof onClear === "function") onClear();
     });
   }
+  bindImageFallbacks(container);
 }
 
-// Helper membaca nilai seluruh kolom input praktikum saat ini
-export function collectPraktikumValues() {
-  const values = {};
-  document.querySelectorAll(".praktikum-field-input").forEach(el => {
-    const key = el.dataset.fieldKey;
-    if (key) values[key] = el.value.trim();
-  });
-  return values;
+// Baca seluruh isian sesuai urutan kolom
+export function collectPraktikumInputs(root = document) {
+  return Array.from(root.querySelectorAll(".prak-input"))
+    .sort((a, b) => Number(a.dataset.slotIdx) - Number(b.dataset.slotIdx))
+    .map(el => el.value);
 }
-
-// ============================================================================
-// RENDER PANEL FEEDBACK INSTAN PRAKTIKUM
-// ============================================================================
-
-export function renderPraktikumFeedback(question, answerRecord) {
-  const explainBox = document.getElementById("instantExplain");
-  if (!explainBox) return;
-
-  const grade = answerRecord.grade;
-  const headerStyle = grade.isFullyCorrect
-    ? "bg-emerald-500 text-white"
-    : grade.isPartiallyCorrect
-      ? "bg-amber-500 text-white"
-      : "bg-rose-500 text-white";
-
-  const statusText = grade.isFullyCorrect
-    ? "Identifikasi Benar Semua!"
-    : grade.isPartiallyCorrect
-      ? `Sebagian Benar (${grade.correctFields}/${grade.totalFields} Kolom · Skor ${grade.score}%)`
-      : "Identifikasi Belum Tepat";
-
-  const statusIcon = grade.isFullyCorrect
-    ? "fa-circle-check"
-    : grade.isPartiallyCorrect
-      ? "fa-circle-exclamation"
-      : "fa-circle-xmark";
-
-  // Ringkasan koreksi per kolom
-  const breakdownItems = Object.values(grade.fieldResults || {})
-    .map(res => {
-      const icon = res.isCorrect
-        ? `<i class="fa-solid fa-circle-check text-emerald-500 mt-0.5"></i>`
-        : `<i class="fa-solid fa-circle-xmark text-rose-500 mt-0.5"></i>`;
-      return `
-        <div class="flex items-start gap-2.5 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm">
-          ${icon}
-          <div class="flex-1 min-w-0">
-            <p class="font-bold text-slate-700 dark:text-slate-200">${escapeHTML(res.label)}</p>
-            <p class="text-slate-500 dark:text-slate-400">Jawabanmu: <span class="font-medium text-slate-700 dark:text-slate-200">${escapeHTML(res.userValue || "(kosong)")}</span></p>
-            <p class="text-emerald-700 dark:text-emerald-400">Kunci Utama: <strong>${escapeHTML(res.primaryAnswer)}</strong></p>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
-
-  explainBox.innerHTML = `
-    <div class="px-5 py-3.5 ${headerStyle} flex items-center justify-between flex-wrap gap-2">
-      <div class="flex items-center gap-2 font-display font-bold text-base">
-        <i class="fa-solid ${statusIcon} text-lg"></i>
-        <span>${statusText}</span>
-      </div>
-      <span class="text-xs font-semibold bg-black/20 px-3 py-1 rounded-full">
-        Skor Soal: ${grade.score}%
-      </span>
-    </div>
-    <div class="p-5 space-y-4">
-      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-        ${breakdownItems}
-      </div>
-      ${buildStructuredExplanationHTML(question)}
-    </div>
-  `;
-  explainBox.classList.remove("hidden");
-}
-
-// Placeholder global jika tag <img> gagal memuat URL gambar rusak
-window.renderMissingImagePlaceholder = function () {
-  return `
-    <div class="p-6 text-center flex flex-col items-center justify-center">
-      <i class="fa-solid fa-link-slash text-3xl text-rose-500 mb-2"></i>
-      <p class="font-display font-bold text-sm text-rose-700 dark:text-rose-300">Gambar Gagal Dimuat / Rusak</p>
-      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">URL gambar tidak dapat diakses atau belum terunggah sempurna.</p>
-      <button type="button" onclick="window.openReportModalWithPreset('Gambar Tidak Muncul')"
-              class="mt-3 px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition">
-        <i class="fa-solid fa-triangle-exclamation mr-1"></i> Laporkan ke Admin
-      </button>
-    </div>
-  `;
-};

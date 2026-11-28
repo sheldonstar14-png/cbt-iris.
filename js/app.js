@@ -4,8 +4,17 @@
    ========================================================= */
 
 import "./firebase-config.js";
-import { renderCBTEngine, evaluateCBT } from "./engine-cbt.js";
-import { renderPraktikumEngine, evaluatePraktikum } from "./engine-praktikum.js";
+import {
+  escapeHTML,
+  getQuestionText,
+  getImageUrl,
+  getAnswerKeys,
+  evaluateCBT,
+  renderCBTEngine,
+  buildStructuredExplanationHTML,
+  bindImageFallbacks
+} from "./engine-cbt.js";
+import { renderPraktikumEngine, evaluatePraktikum, getPraktikumSlots, collectPraktikumInputs } from "./engine-praktikum.js";
 
 const ADMIN_EMAIL = "s.winanda14@gmail.com";
 
@@ -17,44 +26,45 @@ const STATE = {
   selectedModule: null,
   allQuestions: [],
   selectedTopics: new Set(),
-  mode: "instant",     // "instant" | "exam"
+  mode: "instant", // "instant" | "exam"
   gamification: true,
-  order: "seq",        // "seq" | "shuffle"
+  order: "seq", // "seq" | "shuffle"
 
-  // Active Session
+  // Sesi aktif
   quizQuestions: [],
   idx: 0,
-  answers: {},         // { [qId]: { submitted, status, score, selected, inputs, hintUsed } }
+  answers: {}, // { [qId]: { selected, inputs, submitted, status, score, slotResults, hintUsed } }
   bookmarks: new Set(),
   energy: 100,
   streak: 0,
   maxStreak: 0,
   timerSec: 0,
   timerInterval: null,
-  activeSessionId: null
+  activeSessionId: null,
+  bigText: false
 };
 
 const $ = id => document.getElementById(id);
+let selectToken = 0;
+let modulesPromise = null;
 
 function isCurrentUserAdmin() {
   return Boolean(
     STATE.user &&
-    STATE.authMode === "google" &&
-    String(STATE.user.email || "").toLowerCase() === ADMIN_EMAIL
+      STATE.authMode === "google" &&
+      STATE.user.emailVerified !== false &&
+      String(STATE.user.email || "").toLowerCase() === ADMIN_EMAIL
   );
 }
 
-/* =========================================================
-   UTILITIES (TOAST, ESCAPE, SHUFFLE, MODAL)
-   ========================================================= */
-function escapeHTML(str = "") {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+const currentQ = () => STATE.quizQuestions[STATE.idx];
+const isPrakQ = q => (q?.engineType ? q.engineType === "praktikum" : STATE.selectedModule?.type === "praktikum");
+// Gamifikasi hanya jalan di mode instan (di mode ujian akan membocorkan benar/salah)
+const isGamifOn = () => STATE.gamification && STATE.mode === "instant";
 
+/* =========================================================
+   UTILITIES (TOAST, SHUFFLE, MODAL)
+   ========================================================= */
 function showToast(msg, type = "info") {
   const box = $("toastBox");
   if (!box) return;
@@ -89,59 +99,83 @@ function shuffleArray(arr) {
   return copy;
 }
 
+function openModal(id) {
+  const m = $(id);
+  if (!m) return;
+  m.classList.remove("hidden");
+  m.classList.add("flex");
+}
+function closeModal(id) {
+  const m = $(id);
+  if (!m) return;
+  m.classList.add("hidden");
+  m.classList.remove("flex");
+}
+const MODAL_IDS = ["reportModal", "cheatModal", "zoomModal", "confirmModal"];
+const isAnyModalOpen = () => MODAL_IDS.some(id => !$(id)?.classList.contains("hidden"));
+
 function showConfirm(title, msg, onYes) {
   $("confirmTitle").textContent = title;
   $("confirmMsg").textContent = msg;
-  const modal = $("confirmModal");
-  modal.classList.remove("hidden");
-  modal.classList.add("flex");
-
-  const cleanup = () => {
-    modal.classList.add("hidden");
-    modal.classList.remove("flex");
-  };
-
-  $("confirmNo").onclick = cleanup;
+  openModal("confirmModal");
+  $("confirmNo").onclick = () => closeModal("confirmModal");
   $("confirmYes").onclick = () => {
-    cleanup();
+    closeModal("confirmModal");
     if (typeof onYes === "function") onYes();
   };
 }
 
 function switchPage(pageId) {
-  ["pageCover", "pageQuiz", "pageResult"].forEach(id => {
-    const el = $(id);
-    if (!el) return;
-    if (id === pageId) el.classList.remove("hidden");
-    else el.classList.add("hidden");
-  });
+  ["pageCover", "pageQuiz", "pageResult"].forEach(id => $(id)?.classList.toggle("hidden", id !== pageId));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 /* =========================================================
-   THEME & ZOOM MODAL
+   THEME, ZOOM GAMBAR & HANDLER GLOBAL (tanpa inline JS)
    ========================================================= */
 function initTheme() {
   const saved = localStorage.getItem("cbt_iris_theme");
   const isDark = saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.classList.toggle("dark", isDark);
-  $("themeIcon").className = isDark ? "fa-solid fa-sun text-sm text-amber-400" : "fa-solid fa-moon text-sm";
-
+  const apply = dark => {
+    document.documentElement.classList.toggle("dark", dark);
+    $("themeIcon").className = dark ? "fa-solid fa-sun text-sm text-amber-400" : "fa-solid fa-moon text-sm";
+  };
+  apply(isDark);
   $("themeToggle")?.addEventListener("click", () => {
     const nowDark = !document.documentElement.classList.contains("dark");
-    document.documentElement.classList.toggle("dark", nowDark);
+    apply(nowDark);
     localStorage.setItem("cbt_iris_theme", nowDark ? "dark" : "light");
-    $("themeIcon").className = nowDark ? "fa-solid fa-sun text-sm text-amber-400" : "fa-solid fa-moon text-sm";
   });
 }
 
-window.openZoomModal = function (src) {
+function openZoom(src) {
   if (!src) return;
   $("zoomImageTarget").src = src;
-  const modal = $("zoomModal");
-  modal.classList.remove("hidden");
-  modal.classList.add("flex");
-};
+  openModal("zoomModal");
+}
+function closeZoom() {
+  closeModal("zoomModal");
+  $("zoomImageTarget").removeAttribute("src");
+}
+
+function initGlobalHandlers() {
+  // Zoom gambar + tombol "laporkan gambar" yang dirender oleh engine
+  document.addEventListener("click", e => {
+    const z = e.target.closest("[data-zoom-src]");
+    if (z) {
+      openZoom(z.dataset.zoomSrc);
+      return;
+    }
+    const r = e.target.closest("[data-report-preset]");
+    if (r) openReportModal(r.dataset.reportPreset);
+  });
+
+  $("zoomModal")?.addEventListener("click", closeZoom);
+  $("closeZoomBtn")?.addEventListener("click", e => {
+    e.stopPropagation();
+    closeZoom();
+  });
+}
 
 /* =========================================================
    AUTHENTICATION (GOOGLE & GUEST MODE)
@@ -151,8 +185,7 @@ function initAuth() {
 
   $("googleLoginBtn")?.addEventListener("click", async () => {
     try {
-      const provider = new sdk.GoogleAuthProvider();
-      await sdk.signInWithPopup(auth, provider);
+      await sdk.signInWithPopup(auth, new sdk.GoogleAuthProvider());
       showToast("Berhasil login dengan akun Google!", "success");
     } catch (err) {
       console.error(err);
@@ -169,10 +202,6 @@ function initAuth() {
   $("logoutBtn")?.addEventListener("click", async () => {
     try {
       await sdk.signOut(auth);
-      STATE.user = null;
-      STATE.authMode = "guest";
-      renderAuthUI();
-      await renderSavedSessionsList();
       showToast("Berhasil logout.", "info");
     } catch (err) {
       showToast("Gagal logout: " + err.message, "error");
@@ -180,19 +209,11 @@ function initAuth() {
   });
 
   sdk.onAuthStateChanged(auth, async user => {
-    if (user) {
-      STATE.user = user;
-      STATE.authMode = "google";
-    } else {
-      STATE.user = null;
-      STATE.authMode = "guest";
-    }
+    STATE.user = user || null;
+    STATE.authMode = user ? "google" : "guest";
     renderAuthUI();
-    if (STATE.modules.length === 0) {
-      await loadModulesFromFirestore();
-    } else {
-      renderModulesGrid();
-    }
+    if (STATE.modules.length === 0) await ensureModules();
+    else renderModulesGrid();
     await renderSavedSessionsList();
   });
 }
@@ -202,10 +223,9 @@ function renderAuthUI() {
   const userBox = $("authUserBox");
   if (!guestBox || !userBox) return;
 
+  // Tautan Admin hanya muncul untuk akun admin
   const isAdmin = isCurrentUserAdmin();
-  document.querySelectorAll(".adminOnlyLink").forEach(el => {
-    el.classList.toggle("hidden", !isAdmin);
-  });
+  document.querySelectorAll(".adminOnlyLink").forEach(el => el.classList.toggle("hidden", !isAdmin));
 
   if (STATE.user && STATE.authMode === "google") {
     guestBox.classList.add("hidden");
@@ -222,6 +242,15 @@ function renderAuthUI() {
 /* =========================================================
    MODULES & TOPIC FILTER LOADER
    ========================================================= */
+function ensureModules() {
+  if (!modulesPromise) {
+    modulesPromise = loadModulesFromFirestore().finally(() => {
+      modulesPromise = null;
+    });
+  }
+  return modulesPromise;
+}
+
 async function loadModulesFromFirestore() {
   const grid = $("moduleGrid");
   if (!grid) return;
@@ -230,12 +259,10 @@ async function loadModulesFromFirestore() {
     <div class="col-span-full py-8 text-center text-slate-400 text-xs">
       <i class="fa-solid fa-spinner fa-spin text-xl mb-2 text-brand-500"></i>
       <p>Memuat daftar modul dari Cloud Firestore...</p>
-    </div>
-  `;
+    </div>`;
 
   try {
-    const modules = await window.IrisDB.fetchModules();
-    STATE.modules = modules;
+    STATE.modules = await window.IrisDB.fetchModules();
     renderModulesGrid();
   } catch (err) {
     console.error("Gagal memuat modul:", err);
@@ -243,8 +270,7 @@ async function loadModulesFromFirestore() {
       <div class="col-span-full rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 p-4 text-xs text-rose-700 dark:text-rose-300">
         <p class="font-bold">Gagal terhubung ke Cloud Firestore</p>
         <p class="mt-1">${escapeHTML(err.message || "Periksa koneksi internet atau aturan Firestore Rules.")}</p>
-      </div>
-    `;
+      </div>`;
   }
 }
 
@@ -259,48 +285,44 @@ function renderModulesGrid() {
         <i class="fa-solid fa-folder-open text-3xl text-slate-400 mb-2"></i>
         <p class="font-display font-bold text-base">Belum Ada Modul Soal di Database</p>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-3">
-          ${isAdmin
-            ? "Silakan buka halaman Admin untuk membuat modul dan mengunggah soal pertama Anda."
-            : "Bank soal sedang disiapkan oleh Admin."}
+          ${isAdmin ? "Silakan buka halaman Admin untuk membuat modul dan mengunggah soal pertama Anda." : "Bank soal sedang disiapkan oleh Admin."}
         </p>
         <a href="admin.html" class="adminOnlyLink ${isAdmin ? "" : "hidden"} inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition">
           <i class="fa-solid fa-plus"></i> Buka Halaman Admin Importer
         </a>
-      </div>
-    `;
+      </div>`;
     return;
   }
 
-  grid.innerHTML = STATE.modules.map(m => {
-    const isPrak = m.type === "praktikum";
-    const active = STATE.selectedModuleId === m.id;
-    const badgeColor = isPrak
-      ? "bg-medi-100 dark:bg-medi-900/40 text-medi-700 dark:text-medi-300"
-      : "bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300";
-    const borderCls = active
-      ? "border-brand-500 bg-brand-50/70 dark:bg-brand-900/20 ring-2 ring-brand-500/30"
-      : "border-slate-200 dark:border-slate-700 hover:border-brand-400 bg-white dark:bg-slate-800/40";
+  grid.innerHTML = STATE.modules
+    .map(m => {
+      const isPrak = m.type === "praktikum";
+      const active = STATE.selectedModuleId === m.id;
+      const badgeColor = isPrak
+        ? "bg-medi-100 dark:bg-medi-900/40 text-medi-700 dark:text-medi-300"
+        : "bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300";
+      const borderCls = active
+        ? "border-brand-500 bg-brand-50/70 dark:bg-brand-900/20 ring-2 ring-brand-500/30"
+        : "border-slate-200 dark:border-slate-700 hover:border-brand-400 bg-white dark:bg-slate-800/40";
 
-    return `
-      <button type="button" data-mod-id="${escapeHTML(m.id)}"
-              class="moduleCard text-left rounded-xl border-2 p-4 transition-all ${borderCls}">
-        <div class="flex items-start justify-between gap-2">
-          <div class="w-9 h-9 rounded-lg ${badgeColor} flex items-center justify-center shrink-0">
-            <i class="fa-solid ${isPrak ? "fa-microscope" : "fa-stethoscope"}"></i>
+      return `
+        <button type="button" data-mod-id="${escapeHTML(m.id)}"
+                class="moduleCard text-left rounded-xl border-2 p-4 transition-all ${borderCls}">
+          <div class="flex items-start justify-between gap-2">
+            <div class="w-9 h-9 rounded-lg ${badgeColor} flex items-center justify-center shrink-0">
+              <i class="fa-solid ${isPrak ? "fa-microscope" : "fa-stethoscope"}"></i>
+            </div>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeColor}">${isPrak ? "Praktikum" : "CBT"}</span>
           </div>
-          <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeColor}">
-            ${isPrak ? "Praktikum" : "CBT"}
-          </span>
-        </div>
-        <h4 class="font-display font-bold text-sm text-slate-800 dark:text-slate-100 mt-3 line-clamp-1">${escapeHTML(m.title)}</h4>
-        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">${escapeHTML(m.description || "Bank soal terintegrasi")}</p>
-        <div class="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-          <span><i class="fa-solid fa-list-check mr-1 text-brand-500"></i> ${m.questionCount || 0} Soal</span>
-          <span class="text-brand-600 dark:text-brand-400">${active ? "Terpilih ✓" : "Pilih →"}</span>
-        </div>
-      </button>
-    `;
-  }).join("");
+          <h4 class="font-display font-bold text-sm text-slate-800 dark:text-slate-100 mt-3 line-clamp-1">${escapeHTML(m.title)}</h4>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">${escapeHTML(m.description || "Bank soal terintegrasi")}</p>
+          <div class="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            <span><i class="fa-solid fa-list-check mr-1 text-brand-500"></i> ${m.questionCount || 0} Soal</span>
+            <span class="text-brand-600 dark:text-brand-400">${active ? "Terpilih ✓" : "Pilih →"}</span>
+          </div>
+        </button>`;
+    })
+    .join("");
 
   grid.querySelectorAll(".moduleCard").forEach(btn => {
     btn.addEventListener("click", () => selectModule(btn.dataset.modId));
@@ -312,17 +334,10 @@ function renderModulesGrid() {
 }
 
 async function selectModule(moduleId) {
+  const token = ++selectToken;
   STATE.selectedModuleId = moduleId;
   STATE.selectedModule = STATE.modules.find(m => m.id === moduleId) || null;
-
-  document.querySelectorAll(".moduleCard").forEach(btn => {
-    const active = btn.dataset.modId === moduleId;
-    btn.classList.toggle("border-brand-500", active);
-    btn.classList.toggle("ring-2", active);
-    btn.classList.toggle("ring-brand-500/30", active);
-    btn.classList.toggle("border-slate-200", !active);
-    btn.classList.toggle("dark:border-slate-700", !active);
-  });
+  renderModulesGrid(); // perbarui highlight kartu terpilih
 
   const box = $("topicFilterBox");
   $("topicHint").textContent = "Memuat daftar topik...";
@@ -330,6 +345,7 @@ async function selectModule(moduleId) {
 
   try {
     const questions = await window.IrisDB.fetchQuestionsByModule(moduleId);
+    if (token !== selectToken) return; // user keburu pindah modul
     STATE.allQuestions = questions;
 
     const topicMap = new Map();
@@ -344,15 +360,18 @@ async function selectModule(moduleId) {
     if (topicMap.size === 0) {
       box.innerHTML = `<p class="text-xs text-slate-400 italic py-2">Belum ada soal di modul ini.</p>`;
     } else {
-      box.innerHTML = Array.from(topicMap.entries()).map(([topic, count]) => `
+      box.innerHTML = Array.from(topicMap.entries())
+        .map(
+          ([topic, count]) => `
         <label class="flex items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-brand-400 transition">
           <span class="flex items-center gap-2 min-w-0">
             <input type="checkbox" class="topicCheckbox rounded text-brand-600 focus:ring-brand-500" value="${escapeHTML(topic)}" checked />
             <span class="text-xs font-medium truncate">${escapeHTML(topic)}</span>
           </span>
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">${count}</span>
-        </label>
-      `).join("");
+        </label>`
+        )
+        .join("");
 
       box.querySelectorAll(".topicCheckbox").forEach(cb => {
         cb.addEventListener("change", () => {
@@ -371,51 +390,53 @@ async function selectModule(moduleId) {
   }
 }
 
+function filteredQuestions() {
+  return STATE.allQuestions.filter(q => STATE.selectedTopics.has((q.topic || "Umum").trim()));
+}
+
 function updateSelectedCount() {
-  const filtered = STATE.allQuestions.filter(q => STATE.selectedTopics.has((q.topic || "Umum").trim()));
-  $("selectedCount").textContent = filtered.length;
+  $("selectedCount").textContent = filteredQuestions().length;
   $("selectedCountLabel").textContent = `dari ${STATE.allQuestions.length} soal tersedia`;
 }
 
 /* =========================================================
-   SESSION SETTINGS & RESUME LIST
+   PENGATURAN SESI & DAFTAR SESI TERSIMPAN
    ========================================================= */
+function segClass(kind, active, color = "brand") {
+  const base = `${kind} opt-btn rounded-xl border-2 py-2 px-2 text-xs font-bold flex items-center justify-center gap-1`;
+  if (!active) return `${base} border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300`;
+  return color === "emerald"
+    ? `${base} border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300`
+    : `${base} border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300`;
+}
+
+function syncSettingButtons() {
+  document.querySelectorAll(".modeBtn").forEach(b => (b.className = segClass("modeBtn", b.dataset.mode === STATE.mode)));
+  document
+    .querySelectorAll(".gamifBtn")
+    .forEach(b => (b.className = segClass("gamifBtn", (b.dataset.gamif === "on") === STATE.gamification, "emerald")));
+  document.querySelectorAll(".orderBtn").forEach(b => (b.className = segClass("orderBtn", b.dataset.order === STATE.order)));
+}
+
 function initCoverControls() {
-  document.querySelectorAll(".modeBtn").forEach(btn => {
+  document.querySelectorAll(".modeBtn").forEach(btn =>
     btn.addEventListener("click", () => {
       STATE.mode = btn.dataset.mode;
-      document.querySelectorAll(".modeBtn").forEach(b => {
-        const active = b.dataset.mode === STATE.mode;
-        b.className = active
-          ? "modeBtn opt-btn rounded-xl border-2 border-brand-500 bg-brand-50 dark:bg-brand-900/30 py-2 px-2 text-xs font-bold text-brand-700 dark:text-brand-300 flex items-center justify-center gap-1"
-          : "modeBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1";
-      });
-    });
-  });
-
-  document.querySelectorAll(".gamifBtn").forEach(btn => {
+      syncSettingButtons();
+    })
+  );
+  document.querySelectorAll(".gamifBtn").forEach(btn =>
     btn.addEventListener("click", () => {
       STATE.gamification = btn.dataset.gamif === "on";
-      document.querySelectorAll(".gamifBtn").forEach(b => {
-        const active = (b.dataset.gamif === "on") === STATE.gamification;
-        b.className = active
-          ? "gamifBtn opt-btn rounded-xl border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 py-2 px-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1"
-          : "gamifBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1";
-      });
-    });
-  });
-
-  document.querySelectorAll(".orderBtn").forEach(btn => {
+      syncSettingButtons();
+    })
+  );
+  document.querySelectorAll(".orderBtn").forEach(btn =>
     btn.addEventListener("click", () => {
       STATE.order = btn.dataset.order;
-      document.querySelectorAll(".orderBtn").forEach(b => {
-        const active = b.dataset.order === STATE.order;
-        b.className = active
-          ? "orderBtn opt-btn rounded-xl border-2 border-brand-500 bg-brand-50 dark:bg-brand-900/30 py-2 px-2 text-xs font-bold text-brand-700 dark:text-brand-300 flex items-center justify-center gap-1"
-          : "orderBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1";
-      });
-    });
-  });
+      syncSettingButtons();
+    })
+  );
 
   $("selectAllTopics")?.addEventListener("click", () => {
     document.querySelectorAll(".topicCheckbox").forEach(cb => {
@@ -426,15 +447,13 @@ function initCoverControls() {
   });
 
   $("clearAllTopics")?.addEventListener("click", () => {
-    document.querySelectorAll(".topicCheckbox").forEach(cb => {
-      cb.checked = false;
-    });
+    document.querySelectorAll(".topicCheckbox").forEach(cb => (cb.checked = false));
     STATE.selectedTopics.clear();
     updateSelectedCount();
   });
 
   $("startBtn")?.addEventListener("click", () => {
-    const filtered = STATE.allQuestions.filter(q => STATE.selectedTopics.has((q.topic || "Umum").trim()));
+    const filtered = filteredQuestions();
     if (filtered.length === 0) {
       showToast("Pilih minimal 1 topik yang memiliki soal!", "warn");
       return;
@@ -458,9 +477,12 @@ function getLocalSessions() {
     return {};
   }
 }
-
 function saveLocalSessions(obj) {
-  localStorage.setItem("cbt_iris_sessions", JSON.stringify(obj));
+  try {
+    localStorage.setItem("cbt_iris_sessions", JSON.stringify(obj));
+  } catch (e) {
+    console.warn("Gagal menyimpan sesi lokal:", e);
+  }
 }
 
 async function persistCurrentSession() {
@@ -469,25 +491,28 @@ async function persistCurrentSession() {
   STATE.activeSessionId = sessionId;
 
   const answeredCount = Object.values(STATE.answers).filter(a => a && a.submitted).length;
-  const payload = {
-    sessionId,
-    moduleId: STATE.selectedModuleId,
-    moduleTitle: STATE.selectedModule?.title || "Modul",
-    mode: STATE.mode,
-    gamification: STATE.gamification,
-    order: STATE.order,
-    questionIds: STATE.quizQuestions.map(q => q.id),
-    idx: STATE.idx,
-    answers: STATE.answers,
-    bookmarks: Array.from(STATE.bookmarks),
-    energy: STATE.energy,
-    streak: STATE.streak,
-    maxStreak: STATE.maxStreak,
-    timerSec: STATE.timerSec,
-    answeredCount,
-    totalCount: STATE.quizQuestions.length,
-    updatedAt: Date.now()
-  };
+  // JSON round-trip membuang nilai undefined (Firestore menolak undefined)
+  const payload = JSON.parse(
+    JSON.stringify({
+      sessionId,
+      moduleId: STATE.selectedModuleId,
+      moduleTitle: STATE.selectedModule?.title || "Modul",
+      mode: STATE.mode,
+      gamification: STATE.gamification,
+      order: STATE.order,
+      questionIds: STATE.quizQuestions.map(q => q.id),
+      idx: STATE.idx,
+      answers: STATE.answers,
+      bookmarks: Array.from(STATE.bookmarks),
+      energy: STATE.energy,
+      streak: STATE.streak,
+      maxStreak: STATE.maxStreak,
+      timerSec: STATE.timerSec,
+      answeredCount,
+      totalCount: STATE.quizQuestions.length,
+      updatedAt: Date.now()
+    })
+  );
 
   const local = getLocalSessions();
   local[sessionId] = payload;
@@ -514,9 +539,7 @@ async function renderSavedSessionsList() {
       const map = new Map(sessions.map(s => [s.sessionId, s]));
       cloudSessions.forEach(cs => {
         const existing = map.get(cs.sessionId);
-        if (!existing || (cs.updatedAt || 0) > (existing.updatedAt || 0)) {
-          map.set(cs.sessionId, cs);
-        }
+        if (!existing || (cs.updatedAt || 0) > (existing.updatedAt || 0)) map.set(cs.sessionId, cs);
       });
       sessions = Array.from(map.values());
     } catch (err) {
@@ -538,7 +561,9 @@ async function renderSavedSessionsList() {
     <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-1">
       <i class="fa-solid fa-clock-rotate-left mr-1"></i> Lanjutkan Sesi Tersimpan
     </p>
-    ${topSessions.map(s => `
+    ${topSessions
+      .map(
+        s => `
       <div class="flex items-center gap-1.5">
         <button type="button" data-resume-id="${escapeHTML(s.sessionId)}"
                 class="resumeBtn flex-1 text-left px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition">
@@ -546,26 +571,24 @@ async function renderSavedSessionsList() {
             <span class="truncate">${escapeHTML(s.moduleTitle)}</span>
             <span class="ml-2 shrink-0">${s.answeredCount || 0}/${s.totalCount || 0}</span>
           </div>
-          <p class="text-[10px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">
-            Mode ${s.mode === "exam" ? "Ujian" : "Instan"} • Klik untuk lanjutkan
-          </p>
+          <p class="text-[10px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">Mode ${s.mode === "exam" ? "Ujian" : "Instan"} • Klik untuk lanjutkan</p>
         </button>
         <button type="button" data-del-sess="${escapeHTML(s.sessionId)}" title="Hapus Sesi"
                 class="delSessBtn w-9 h-11 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-rose-100 hover:text-rose-600 text-slate-500 flex items-center justify-center transition shrink-0">
           <i class="fa-solid fa-trash-can text-xs"></i>
         </button>
-      </div>
-    `).join("")}
-  `;
+      </div>`
+      )
+      .join("")}`;
 
-  wrap.querySelectorAll(".resumeBtn").forEach(btn => {
+  wrap.querySelectorAll(".resumeBtn").forEach(btn =>
     btn.addEventListener("click", () => {
       const target = topSessions.find(x => x.sessionId === btn.dataset.resumeId);
       if (target) resumeSavedSession(target);
-    });
-  });
+    })
+  );
 
-  wrap.querySelectorAll(".delSessBtn").forEach(btn => {
+  wrap.querySelectorAll(".delSessBtn").forEach(btn =>
     btn.addEventListener("click", async () => {
       const sid = btn.dataset.delSess;
       const local = getLocalSessions();
@@ -576,13 +599,13 @@ async function renderSavedSessionsList() {
       }
       renderSavedSessionsList();
       showToast("Sesi tersimpan dihapus.", "info");
-    });
-  });
+    })
+  );
 }
 
 async function resumeSavedSession(sess) {
   try {
-    if (STATE.selectedModuleId !== sess.moduleId) {
+    if (STATE.selectedModuleId !== sess.moduleId || STATE.allQuestions.length === 0) {
       await selectModule(sess.moduleId);
     }
     const qMap = new Map(STATE.allQuestions.map(q => [q.id, q]));
@@ -603,8 +626,9 @@ async function resumeSavedSession(sess) {
     STATE.energy = typeof sess.energy === "number" ? sess.energy : 100;
     STATE.streak = sess.streak || 0;
     STATE.maxStreak = sess.maxStreak || 0;
-    STATE.timerSec = sess.timerSec || orderedQs.length * 60;
+    STATE.timerSec = typeof sess.timerSec === "number" ? sess.timerSec : orderedQs.length * 60;
 
+    syncSettingButtons();
     launchQuizUI();
     showToast("Sesi latihan dilanjutkan!", "success");
   } catch (err) {
@@ -613,7 +637,7 @@ async function resumeSavedSession(sess) {
 }
 
 /* =========================================================
-   QUIZ ENGINE RUNNER
+   QUIZ RUNNER
    ========================================================= */
 function startNewSession(questions) {
   STATE.activeSessionId = `sess_${STATE.selectedModuleId}_${Date.now()}`;
@@ -625,7 +649,6 @@ function startNewSession(questions) {
   STATE.streak = 0;
   STATE.maxStreak = 0;
   STATE.timerSec = STATE.quizQuestions.length * 60;
-
   launchQuizUI();
 }
 
@@ -642,71 +665,106 @@ function launchQuizUI() {
         clearInterval(STATE.timerInterval);
         showToast("Waktu ujian habis! Mengkalkulasi hasil...", "warn");
         finishQuiz();
+      } else if (STATE.timerSec % 30 === 0) {
+        persistCurrentSession();
       }
     }, 1000);
   } else {
     $("timerCard").classList.add("hidden");
   }
 
-  $("energyCard").classList.toggle("hidden", !STATE.gamification);
+  $("energyCard").classList.toggle("hidden", !isGamifOn());
   switchPage("pageQuiz");
   renderQuestion();
   persistCurrentSession();
 }
 
 function updateTimerDisplay() {
-  const m = Math.floor(Math.max(0, STATE.timerSec) / 60);
-  const s = Math.max(0, STATE.timerSec) % 60;
-  $("timerText").textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  const t = Math.max(0, STATE.timerSec);
+  $("timerText").textContent = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
+/* ----- Draft jawaban & render engine ----- */
+function setDraft(qId, patch) {
+  const cur = STATE.answers[qId] || {};
+  if (cur.submitted) return;
+  STATE.answers[qId] = { ...cur, ...patch };
+}
+
+function toggleOption(q, letter) {
+  const cur = STATE.answers[q.id]?.selected || [];
+  const multi = getAnswerKeys(q).length > 1;
+  const next = multi ? (cur.includes(letter) ? cur.filter(x => x !== letter) : [...cur, letter]) : [letter];
+  setDraft(q.id, { selected: next });
+  renderEngine();
+}
+
+function applyTextZoom() {
+  const el = $("vignetteText");
+  if (el) el.style.fontSize = STATE.bigText ? "1.2rem" : "";
+}
+
+function renderEngine() {
+  const q = currentQ();
+  if (!q) return;
+  const ans = STATE.answers[q.id] || {};
+  const submitted = Boolean(ans.submitted);
+  const reveal = submitted && STATE.mode === "instant";
+  const container = $("engineContainer");
+
+  if (isPrakQ(q)) {
+    renderPraktikumEngine(container, q, ans, {
+      submitted,
+      reveal,
+      onChange: inputs => setDraft(q.id, { inputs }),
+      onClear: () => {
+        setDraft(q.id, { inputs: [] });
+        renderEngine();
+      }
+    });
+  } else {
+    renderCBTEngine(container, q, ans, { submitted, reveal, onToggle: letter => toggleOption(q, letter) });
+  }
+  applyTextZoom();
+}
+
+function refreshBookmarkUI() {
+  const q = currentQ();
+  if (!q) return;
+  $("bookmarkIcon").className = STATE.bookmarks.has(q.id) ? "fa-solid fa-flag text-sm text-amber-500" : "fa-regular fa-flag text-sm";
 }
 
 function renderQuestion() {
-  const q = STATE.quizQuestions[STATE.idx];
+  const q = currentQ();
   if (!q) return;
 
-  const ansState = STATE.answers[q.id] || {};
-  const isSubmitted = Boolean(ansState.submitted);
-  const isPraktikum = q.engineType === "praktikum" || STATE.selectedModule?.type === "praktikum";
+  const ans = STATE.answers[q.id] || {};
+  const submitted = Boolean(ans.submitted);
+  const prak = isPrakQ(q);
 
   $("qNumberBadge").textContent = STATE.idx + 1;
   $("qTopicLabel").textContent = `${STATE.selectedModule?.title || "Modul"} • ${q.topic || "Umum"}`;
+  refreshBookmarkUI();
 
-  // Bookmark icon
-  const bookmarked = STATE.bookmarks.has(q.id);
-  $("bookmarkIcon").className = bookmarked
-    ? "fa-solid fa-flag text-sm text-amber-500"
-    : "fa-regular fa-flag text-sm";
-
-  // Hint panel
+  // Hint (disembunyikan di mode ujian)
   $("hintPanel").classList.add("hidden");
-  $("hintBtn").classList.toggle("hidden", !q.hint);
-  if (q.hint) $("hintText").textContent = q.hint;
+  const hintText = String(q.hint || "").trim();
+  $("hintBtn").classList.toggle("hidden", !hintText || STATE.mode === "exam");
+  $("hintText").textContent = hintText;
 
-  // Render Dual Engine
-  const container = $("engineContainer");
-  if (isPraktikum) {
-    renderPraktikumEngine(container, q, ansState, isSubmitted);
-  } else {
-    renderCBTEngine(container, q, ansState, isSubmitted, () => {
-      // Auto-sync draft selection sebelum submit
-      const draft = readCurrentSelectionFromDOM(q, isPraktikum);
-      STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), ...draft };
-    });
-  }
+  renderEngine();
 
-  // Navigation buttons
   $("prevBtn").disabled = STATE.idx === 0;
   $("nextBtn").disabled = STATE.idx === STATE.quizQuestions.length - 1;
-  $("submitBtn").disabled = isSubmitted;
-  $("submitBtn").innerHTML = isSubmitted
+  $("submitBtn").disabled = submitted;
+  $("submitBtn").innerHTML = submitted
     ? `<i class="fa-solid fa-check"></i> Sudah Dijawab`
     : `<i class="fa-solid fa-paper-plane"></i> Submit Jawaban`;
 
-  // Instant Explanation Panel
   const explainBox = $("instantExplain");
-  if (isSubmitted && STATE.mode === "instant") {
+  if (submitted && STATE.mode === "instant") {
     explainBox.classList.remove("hidden");
-    explainBox.innerHTML = buildExplanationHTML(q, ansState, isPraktikum);
+    explainBox.innerHTML = buildExplanationHTML(q, ans, prak);
   } else {
     explainBox.classList.add("hidden");
     explainBox.innerHTML = "";
@@ -715,52 +773,46 @@ function renderQuestion() {
   updateStatsAndPalette();
 }
 
-function readCurrentSelectionFromDOM(q, isPraktikum) {
-  if (isPraktikum) {
-    const inputs = Array.from(document.querySelectorAll("#engineContainer .prak-input")).map(el => el.value);
-    return { inputs };
-  }
-  const selected = Array.from(document.querySelectorAll("#engineContainer .cbt-opt[data-selected='true']"))
-    .map(el => el.dataset.optKey);
-  return { selected };
-}
-
 function handleSubmitCurrentQuestion() {
-  const q = STATE.quizQuestions[STATE.idx];
-  if (!q) return;
-  if (STATE.answers[q.id]?.submitted) return;
+  const q = currentQ();
+  if (!q || STATE.answers[q.id]?.submitted) return;
 
-  const isPraktikum = q.engineType === "praktikum" || STATE.selectedModule?.type === "praktikum";
-  const draft = readCurrentSelectionFromDOM(q, isPraktikum);
+  const prak = isPrakQ(q);
+  let evalResult;
+  let draft;
 
-  if (!isPraktikum && (!draft.selected || draft.selected.length === 0)) {
-    showToast("Pilih minimal satu jawaban terlebih dahulu!", "warn");
-    return;
+  if (prak) {
+    const inputs = collectPraktikumInputs($("engineContainer"));
+    if (inputs.length === 0 || inputs.every(v => !String(v).trim())) {
+      showToast("Isi kolom identifikasi preparat terlebih dahulu!", "warn");
+      return;
+    }
+    draft = { inputs };
+    evalResult = evaluatePraktikum(q, inputs);
+  } else {
+    const selected = STATE.answers[q.id]?.selected || [];
+    if (selected.length === 0) {
+      showToast("Pilih minimal satu jawaban terlebih dahulu!", "warn");
+      return;
+    }
+    draft = { selected };
+    evalResult = evaluateCBT(q, selected);
   }
-  if (isPraktikum && (!draft.inputs || draft.inputs.every(v => !v.trim()))) {
-    showToast("Isi kolom identifikasi preparat terlebih dahulu!", "warn");
-    return;
-  }
-
-  const evalResult = isPraktikum
-    ? evaluatePraktikum(q, draft.inputs)
-    : evaluateCBT(q, draft.selected);
 
   STATE.answers[q.id] = {
     ...STATE.answers[q.id],
     ...draft,
     submitted: true,
     status: evalResult.status, // "correct" | "partial" | "wrong"
-    score: evalResult.score,
+    score: evalResult.score, // 0..1
     slotResults: evalResult.slotResults || null
   };
 
-  // Gamification Energy & Streak
-  if (STATE.gamification) {
+  if (isGamifOn()) {
     if (evalResult.status === "correct") {
       STATE.streak++;
       STATE.maxStreak = Math.max(STATE.maxStreak, STATE.streak);
-      if (STATE.streak > 0 && STATE.streak % 5 === 0) {
+      if (STATE.streak % 5 === 0) {
         STATE.energy = Math.min(100, STATE.energy + 10);
         triggerEnergyPop();
       }
@@ -785,77 +837,59 @@ function triggerEnergyPop() {
   }, 1400);
 }
 
-function buildExplanationHTML(q, ansState, isPraktikum) {
+function buildExplanationHTML(q, ans, prak) {
+  const submitted = Boolean(ans?.submitted);
   const statusMap = {
-    correct: {
-      bg: "bg-emerald-600",
-      icon: "fa-circle-check",
-      title: "Jawaban Tepat!"
-    },
-    partial: {
-      bg: "bg-amber-500",
-      icon: "fa-circle-half-stroke",
-      title: "Jawaban Sebagian Benar"
-    },
-    wrong: {
-      bg: "bg-rose-600",
-      icon: "fa-circle-xmark",
-      title: "Jawaban Belum Tepat"
-    }
+    correct: { bg: "bg-emerald-600", icon: "fa-circle-check", title: "Jawaban Tepat!" },
+    partial: { bg: "bg-amber-500", icon: "fa-circle-half-stroke", title: "Jawaban Sebagian Benar" },
+    wrong: { bg: "bg-rose-600", icon: "fa-circle-xmark", title: "Jawaban Belum Tepat" },
+    skipped: { bg: "bg-slate-500", icon: "fa-circle-minus", title: "Tidak Dijawab" }
   };
-  const st = statusMap[ansState.status] || statusMap.wrong;
+  const st = statusMap[submitted ? ans.status || "wrong" : "skipped"] || statusMap.wrong;
 
-  let keySummary = "";
-  if (isPraktikum) {
-    const slots = Array.isArray(q.praktikumSlots) ? q.praktikumSlots : [];
-    keySummary = slots.map((s, idx) => `
-      <div class="text-xs">
-        <span class="font-bold text-slate-600 dark:text-slate-300">${escapeHTML(s.label || `Isian ${idx + 1}`)}:</span>
-        <span class="font-semibold text-emerald-700 dark:text-emerald-300">${escapeHTML((s.acceptedAnswers || []).join(" / "))}</span>
-      </div>
-    `).join("");
+  let keySummary;
+  if (prak) {
+    const slots = getPraktikumSlots(q);
+    const results = Array.isArray(ans?.slotResults) ? ans.slotResults : [];
+    keySummary = slots
+      .map((s, i) => {
+        const r = results[i];
+        const icon = r
+          ? r.isCorrect
+            ? `<i class="fa-solid fa-circle-check text-emerald-500 mt-0.5"></i>`
+            : `<i class="fa-solid fa-circle-xmark text-rose-500 mt-0.5"></i>`
+          : `<i class="fa-solid fa-key text-emerald-500 mt-0.5"></i>`;
+        return `
+          <div class="flex items-start gap-2 text-xs">
+            ${icon}
+            <div class="min-w-0">
+              <p class="font-bold text-slate-700 dark:text-slate-200">${escapeHTML(s.label)}</p>
+              ${r ? `<p class="text-slate-500 dark:text-slate-400">Jawabanmu: <span class="font-medium text-slate-700 dark:text-slate-200">${escapeHTML(r.userValue || "(kosong)")}</span></p>` : ""}
+              <p class="text-emerald-700 dark:text-emerald-300">Kunci: <strong>${escapeHTML(s.acceptedAnswers.join(" / ") || "-")}</strong></p>
+            </div>
+          </div>`;
+      })
+      .join("");
   } else {
-    const keys = Array.isArray(q.correctAnswers) ? q.correctAnswers : [q.correctAnswer].filter(Boolean);
-    keySummary = `<p class="text-xs font-bold text-emerald-700 dark:text-emerald-300">Kunci Jawaban: ${escapeHTML(keys.join(", "))}</p>`;
+    keySummary = `<p class="text-xs font-bold text-emerald-700 dark:text-emerald-300">Kunci Jawaban: ${escapeHTML(getAnswerKeys(q).join(", ") || "-")}</p>`;
   }
 
   return `
     <div class="px-5 py-3 ${st.bg} text-white flex items-center justify-between">
-      <p class="font-display font-bold text-sm flex items-center gap-2">
-        <i class="fa-solid ${st.icon}"></i> ${st.title}
-      </p>
-      <span class="text-xs font-semibold opacity-90">Skor: ${Math.round((ansState.score || 0) * 100)}%</span>
+      <p class="font-display font-bold text-sm flex items-center gap-2"><i class="fa-solid ${st.icon}"></i> ${st.title}</p>
+      ${submitted ? `<span class="text-xs font-semibold opacity-90">Skor: ${Math.round((ans.score || 0) * 100)}%</span>` : ""}
     </div>
     <div class="p-5 space-y-3 text-xs sm:text-sm">
-      <div class="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3">
-        ${keySummary}
-      </div>
-      ${q.explanation ? `
-        <div>
-          <p class="font-display font-bold text-xs uppercase tracking-wider text-slate-500 mb-1">Pembahasan Mekanistik</p>
-          <div class="text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">${escapeHTML(q.explanation)}</div>
-        </div>
-      ` : ""}
-      ${q.mnemonic ? `
-        <div class="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3">
-          <p class="font-bold text-xs text-amber-800 dark:text-amber-300 mb-0.5"><i class="fa-solid fa-brain mr-1"></i> Mnemonic & Jembatan Keledai</p>
-          <p class="text-xs text-amber-900 dark:text-amber-200">${escapeHTML(q.mnemonic)}</p>
-        </div>
-      ` : ""}
-      ${q.buzzword ? `
-        <div class="rounded-xl bg-brand-50 dark:bg-brand-950/30 border border-brand-200 dark:border-brand-800 p-3">
-          <p class="font-bold text-xs text-brand-800 dark:text-brand-300 mb-0.5"><i class="fa-solid fa-key mr-1"></i> Buzzword / Kata Kunci Ujian</p>
-          <p class="text-xs text-brand-900 dark:text-brand-200">${escapeHTML(q.buzzword)}</p>
-        </div>
-      ` : ""}
-    </div>
-  `;
+      <div class="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3 space-y-2">${keySummary}</div>
+      ${buildStructuredExplanationHTML(q)}
+    </div>`;
 }
 
 function updateStatsAndPalette() {
   const total = STATE.quizQuestions.length;
   const answeredCount = Object.values(STATE.answers).filter(a => a && a.submitted).length;
   const pct = total > 0 ? Math.round((answeredCount / total) * 100) : 0;
+  const exam = STATE.mode === "exam";
 
   $("progText").textContent = `${answeredCount}/${total}`;
   $("progBar").style.width = `${pct}%`;
@@ -865,35 +899,40 @@ function updateStatsAndPalette() {
   $("energyBar").style.width = `${STATE.energy}%`;
   $("energyBar").className = `energy-bar h-full ${STATE.energy > 50 ? "bg-emerald-500" : STATE.energy > 25 ? "bg-amber-500" : "bg-rose-500"}`;
 
+  const legend = $("paletteLegend");
+  if (legend) {
+    legend.innerHTML = exam
+      ? `<div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-brand-500"></span> Sudah dijawab</div>
+         <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded border-2 border-amber-400"></span> Bookmark</div>`
+      : `<div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-emerald-500"></span> Benar</div>
+         <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-amber-500"></span> Sebagian</div>
+         <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-rose-500"></span> Salah</div>
+         <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded border-2 border-amber-400"></span> Bookmark</div>`;
+  }
+
   const palette = $("navPalette");
-  palette.innerHTML = STATE.quizQuestions.map((q, i) => {
-    const a = STATE.answers[q.id];
-    const isCurr = i === STATE.idx;
-    const isBm = STATE.bookmarks.has(q.id);
+  palette.innerHTML = STATE.quizQuestions
+    .map((q, i) => {
+      const a = STATE.answers[q.id];
+      let bg = "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300";
+      if (a?.submitted) {
+        if (exam) bg = "bg-brand-500 text-white"; // mode ujian: jangan bocorkan benar/salah
+        else if (a.status === "correct") bg = "bg-emerald-500 text-white";
+        else if (a.status === "partial") bg = "bg-amber-500 text-white";
+        else bg = "bg-rose-500 text-white";
+      }
+      const ring = i === STATE.idx ? "ring-2 ring-brand-500 ring-offset-1 dark:ring-offset-slate-900" : "";
+      const bm = STATE.bookmarks.has(q.id) ? "border-2 border-amber-400" : "";
+      return `<button type="button" data-nav-idx="${i}" class="nav-pill h-8 rounded-lg font-display font-bold text-xs flex items-center justify-center ${bg} ${ring} ${bm}">${i + 1}</button>`;
+    })
+    .join("");
 
-    let bg = "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300";
-    if (a?.submitted) {
-      if (a.status === "correct") bg = "bg-emerald-500 text-white";
-      else if (a.status === "partial") bg = "bg-amber-500 text-white";
-      else bg = "bg-rose-500 text-white";
-    }
-    const ring = isCurr ? "ring-2 ring-brand-500 ring-offset-1 dark:ring-offset-slate-900" : "";
-    const bmBorder = isBm ? "border-2 border-amber-400" : "";
-
-    return `
-      <button type="button" data-nav-idx="${i}"
-              class="nav-pill h-8 rounded-lg font-display font-bold text-xs flex items-center justify-center ${bg} ${ring} ${bmBorder}">
-        ${i + 1}
-      </button>
-    `;
-  }).join("");
-
-  palette.querySelectorAll(".nav-pill").forEach(btn => {
+  palette.querySelectorAll(".nav-pill").forEach(btn =>
     btn.addEventListener("click", () => {
       STATE.idx = Number(btn.dataset.navIdx);
       renderQuestion();
-    });
-  });
+    })
+  );
 }
 
 function initQuizControls() {
@@ -903,32 +942,32 @@ function initQuizControls() {
       renderQuestion();
     }
   });
-
   $("nextBtn")?.addEventListener("click", () => {
     if (STATE.idx < STATE.quizQuestions.length - 1) {
       STATE.idx++;
       renderQuestion();
     }
   });
-
   $("submitBtn")?.addEventListener("click", handleSubmitCurrentQuestion);
 
   $("bookmarkBtn")?.addEventListener("click", () => {
-    const q = STATE.quizQuestions[STATE.idx];
+    const q = currentQ();
     if (!q) return;
     if (STATE.bookmarks.has(q.id)) STATE.bookmarks.delete(q.id);
     else STATE.bookmarks.add(q.id);
-    renderQuestion();
+    // Tidak me-render ulang engine agar isian yang sedang diketik tidak hilang
+    refreshBookmarkUI();
+    updateStatsAndPalette();
     persistCurrentSession();
   });
 
   $("hintBtn")?.addEventListener("click", () => {
-    const q = STATE.quizQuestions[STATE.idx];
+    const q = currentQ();
     if (!q || !q.hint) return;
     const panel = $("hintPanel");
     if (panel.classList.contains("hidden")) {
       panel.classList.remove("hidden");
-      if (STATE.gamification && !STATE.answers[q.id]?.hintUsed) {
+      if (isGamifOn() && !STATE.answers[q.id]?.hintUsed) {
         STATE.energy = Math.max(0, STATE.energy - 5);
         STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), hintUsed: true };
         updateStatsAndPalette();
@@ -939,10 +978,8 @@ function initQuizControls() {
   });
 
   $("vignetteZoomBtn")?.addEventListener("click", () => {
-    const el = document.querySelector("#engineContainer .vignette-text");
-    if (!el) return;
-    el.classList.toggle("text-base");
-    el.classList.toggle("text-lg");
+    STATE.bigText = !STATE.bigText;
+    applyTextZoom();
   });
 
   $("pauseSaveBtn")?.addEventListener("click", async () => {
@@ -955,17 +992,25 @@ function initQuizControls() {
 
   $("finishBtn")?.addEventListener("click", () => {
     const unanswered = STATE.quizQuestions.filter(q => !STATE.answers[q.id]?.submitted).length;
-    const msg = unanswered > 0
-      ? `Masih ada ${unanswered} soal yang belum disubmit. Yakin ingin mengakhiri latihan?`
-      : "Akhiri latihan dan lihat hasil evaluasi lengkap?";
+    const msg =
+      unanswered > 0
+        ? `Masih ada ${unanswered} soal yang belum disubmit. Yakin ingin mengakhiri latihan?`
+        : "Akhiri latihan dan lihat hasil evaluasi lengkap?";
     showConfirm("Selesaikan Latihan", msg, finishQuiz);
   });
 
-  // Keyboard shortcuts
   document.addEventListener("keydown", e => {
-    if ($("pageQuiz").classList.contains("hidden")) return;
-    if (!$("reportModal").classList.contains("hidden")) return;
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+    if (e.key === "Escape") {
+      if (!$("zoomModal").classList.contains("hidden")) closeZoom();
+      else if (!$("cheatModal").classList.contains("hidden")) closeModal("cheatModal");
+      else if (!$("reportModal").classList.contains("hidden")) closeModal("reportModal");
+      return;
+    }
+    if ($("pageQuiz").classList.contains("hidden") || isAnyModalOpen()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const tag = document.activeElement?.tagName;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         handleSubmitCurrentQuestion();
@@ -975,8 +1020,7 @@ function initQuizControls() {
 
     const key = e.key.toUpperCase();
     if (["A", "B", "C", "D", "E"].includes(key)) {
-      const optBtn = document.querySelector(`#engineContainer .cbt-opt[data-opt-key="${key}"]`);
-      if (optBtn) optBtn.click();
+      document.querySelector(`#engineContainer .cbt-opt-btn[data-option="${key}"]`)?.click();
     } else if (e.key === "Enter") {
       e.preventDefault();
       handleSubmitCurrentQuestion();
@@ -991,7 +1035,7 @@ function initQuizControls() {
 }
 
 /* =========================================================
-   RESULTS, ANALYTICS, EXPORT & PDF
+   HASIL, ANALITIK, EKSPOR & PDF
    ========================================================= */
 async function finishQuiz() {
   clearInterval(STATE.timerInterval);
@@ -1043,45 +1087,47 @@ async function finishQuiz() {
   $("statSkip").textContent = skip;
   $("statStreak").textContent = STATE.maxStreak;
 
-  $("topicAnalysis").innerHTML = Array.from(topicStats.entries()).map(([topic, st]) => {
-    const pct = Math.round((st.scoreSum / st.total) * 100);
-    const barColor = pct >= 80 ? "bg-emerald-500" : pct >= 60 ? "bg-amber-500" : "bg-rose-500";
-    return `
-      <div>
-        <div class="flex justify-between text-xs font-semibold mb-1">
-          <span class="truncate pr-2">${escapeHTML(topic)}</span>
-          <span>${pct}%</span>
-        </div>
-        <div class="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-          <div class="h-full ${barColor}" style="width:${pct}%"></div>
-        </div>
-      </div>
-    `;
-  }).join("");
+  $("topicAnalysis").innerHTML = Array.from(topicStats.entries())
+    .map(([topic, st]) => {
+      const pct = Math.round((st.scoreSum / st.total) * 100);
+      const barColor = pct >= 80 ? "bg-emerald-500" : pct >= 60 ? "bg-amber-500" : "bg-rose-500";
+      return `
+        <div>
+          <div class="flex justify-between text-xs font-semibold mb-1"><span class="truncate pr-2">${escapeHTML(topic)}</span><span>${pct}%</span></div>
+          <div class="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full ${barColor}" style="width:${pct}%"></div></div>
+        </div>`;
+    })
+    .join("");
 
-  $("resultReviewList").innerHTML = STATE.quizQuestions.map((q, idx) => {
-    const isPraktikum = q.engineType === "praktikum" || STATE.selectedModule?.type === "praktikum";
-    const a = STATE.answers[q.id] || { status: "wrong", score: 0 };
-    const statusBadge = !a.submitted
-      ? `<span class="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">Kosong</span>`
-      : a.status === "correct"
-      ? `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">Benar</span>`
-      : `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Salah / Parsial</span>`;
+  $("resultReviewList").innerHTML = STATE.quizQuestions
+    .map((q, idx) => {
+      const a = STATE.answers[q.id] || {};
+      const statusBadge = !a.submitted
+        ? `<span class="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">Kosong</span>`
+        : a.status === "correct"
+          ? `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">Benar</span>`
+          : `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Salah / Parsial</span>`;
+      const img = getImageUrl(q);
 
-    return `
-      <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-display font-bold text-brand-600 dark:text-brand-400">Soal #${idx + 1} • ${escapeHTML(q.topic || "Umum")}</span>
-          ${statusBadge}
-        </div>
-        <p class="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100">${escapeHTML(q.question || q.vignette || "")}</p>
-        ${q.imageUrl ? `<img src="${escapeHTML(q.imageUrl)}" alt="Preparat" class="max-h-44 rounded-lg border border-slate-200 dark:border-slate-700 object-contain" />` : ""}
-        <div class="pt-1">${buildExplanationHTML(q, a, isPraktikum)}</div>
-      </div>
-    `;
-  }).join("");
+      return `
+        <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-display font-bold text-brand-600 dark:text-brand-400">Soal #${idx + 1} • ${escapeHTML(q.topic || "Umum")}</span>
+            ${statusBadge}
+          </div>
+          <p class="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 whitespace-pre-line">${escapeHTML(getQuestionText(q))}</p>
+          ${
+            img
+              ? `<div class="q-image-frame"><img data-q-img src="${escapeHTML(img)}" data-zoom-src="${escapeHTML(img)}" alt="Gambar soal" class="max-h-44 rounded-lg border border-slate-200 dark:border-slate-700 object-contain cursor-zoom-in" /></div>`
+              : ""
+          }
+          <div class="pt-1 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700">${buildExplanationHTML(q, a, isPrakQ(q))}</div>
+        </div>`;
+    })
+    .join("");
+  bindImageFallbacks($("resultReviewList"), { report: false });
 
-  // Hapus sesi aktif karena sudah selesai
+  // Sesi selesai → hapus dari penyimpanan
   if (STATE.activeSessionId) {
     const local = getLocalSessions();
     delete local[STATE.activeSessionId];
@@ -1089,15 +1135,22 @@ async function finishQuiz() {
     if (STATE.user && STATE.authMode === "google") {
       await window.IrisDB.deleteUserSession(STATE.user.uid, STATE.activeSessionId).catch(() => {});
     }
+    STATE.activeSessionId = null;
   }
 
   switchPage("pageResult");
 }
 
+function answerKeyText(q) {
+  return isPrakQ(q)
+    ? getPraktikumSlots(q)
+        .map(s => `${s.label}: ${s.acceptedAnswers.join(" / ")}`)
+        .join(" | ")
+    : getAnswerKeys(q).join(", ") || "-";
+}
+
 function initResultControls() {
-  $("retryAllBtn")?.addEventListener("click", () => {
-    startNewSession(STATE.quizQuestions);
-  });
+  $("retryAllBtn")?.addEventListener("click", () => startNewSession(STATE.quizQuestions));
 
   $("retryWrongBtn")?.addEventListener("click", () => {
     const wrongQs = STATE.quizQuestions.filter(q => STATE.answers[q.id]?.status !== "correct");
@@ -1114,13 +1167,14 @@ function initResultControls() {
       showToast("Tidak ada soal salah untuk diekspor.", "info");
       return;
     }
-    const text = wrongQs.map((q, i) => {
-      const keys = Array.isArray(q.correctAnswers) ? q.correctAnswers.join(", ") : (q.correctAnswer || "-");
-      return `${i + 1}. [${q.topic || "Umum"}] ${q.question || q.vignette || ""}\n   Kunci: ${keys}\n   Pembahasan: ${q.explanation || "-"}`;
-    }).join("\n\n");
+    const text = wrongQs
+      .map(
+        (q, i) =>
+          `${i + 1}. [${q.topic || "Umum"}] ${getQuestionText(q)}\n   Kunci: ${answerKeyText(q)}\n   Pembahasan: ${q.explanation || "-"}`
+      )
+      .join("\n\n");
 
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `Soal_Salah_${(STATE.selectedModule?.title || "CBT_Iris").replace(/\s+/g, "_")}.txt`;
@@ -1129,9 +1183,7 @@ function initResultControls() {
     showToast("Daftar soal salah berhasil diunduh (.txt).", "success");
   });
 
-  $("downloadPdfBtn")?.addEventListener("click", () => {
-    window.print();
-  });
+  $("downloadPdfBtn")?.addEventListener("click", () => window.print());
 
   $("backToCoverBtn")?.addEventListener("click", async () => {
     switchPage("pageCover");
@@ -1140,27 +1192,25 @@ function initResultControls() {
 }
 
 /* =========================================================
-   REPORT MODAL & CHEAT SHEET MODAL
+   MODAL LAPORAN & CHEAT SHEET
    ========================================================= */
-function initModals() {
-  $("reportBtn")?.addEventListener("click", () => {
-    const q = STATE.quizQuestions[STATE.idx];
-    if (!q) return;
-    $("reportQuestionId").value = q.id;
-    $("reportQuestionPreview").textContent = q.question || q.vignette || "(Soal Bergambar)";
-    $("reportDesc").value = "";
-    const modal = $("reportModal");
-    modal.classList.remove("hidden");
-    modal.classList.add("flex");
-  });
+function openReportModal(preset) {
+  const q = currentQ();
+  if (!q) return;
+  $("reportQuestionId").value = q.id;
+  $("reportQuestionPreview").textContent = getQuestionText(q) || "(Soal Bergambar)";
+  $("reportDesc").value = "";
+  if (preset) $("reportType").value = preset;
+  openModal("reportModal");
+}
 
-  $("closeReportBtn")?.addEventListener("click", () => {
-    $("reportModal").classList.add("hidden");
-    $("reportModal").classList.remove("flex");
-  });
+function initModals() {
+  $("reportBtn")?.addEventListener("click", () => openReportModal());
+  $("closeReportBtn")?.addEventListener("click", () => closeModal("reportModal"));
 
   $("submitReportBtn")?.addEventListener("click", async () => {
-    const q = STATE.quizQuestions[STATE.idx];
+    const qId = $("reportQuestionId").value;
+    const q = STATE.quizQuestions.find(x => x.id === qId) || currentQ();
     if (!q) return;
     const desc = $("reportDesc").value.trim();
     if (!desc) {
@@ -1168,63 +1218,68 @@ function initModals() {
       return;
     }
 
+    const btn = $("submitReportBtn");
+    btn.disabled = true;
     try {
       await window.IrisDB.submitQuestionReport({
         moduleId: STATE.selectedModuleId,
         moduleTitle: STATE.selectedModule?.title || "Modul",
         questionId: q.id,
-        questionPreview: (q.question || q.vignette || "").slice(0, 140),
+        questionPreview: getQuestionText(q).slice(0, 140),
         category: $("reportType").value,
         reporterName: $("reportName").value.trim() || STATE.user?.displayName || "Anonim",
         reporterEmail: STATE.user?.email || "",
-        description: desc
+        description: desc.slice(0, 1500)
       });
-      $("reportModal").classList.add("hidden");
-      $("reportModal").classList.remove("flex");
+      closeModal("reportModal");
       showToast("Laporan terkirim ke Admin. Terima kasih!", "success");
     } catch (err) {
       showToast("Gagal mengirim laporan: " + err.message, "error");
+    } finally {
+      btn.disabled = false;
     }
   });
 
   $("cheatSheetBtn")?.addEventListener("click", () => {
     const content = $("cheatContent");
-    const items = STATE.allQuestions.filter(q => q.mnemonic || q.buzzword);
+    const items = STATE.allQuestions.filter(q => q.mnemonic || q.buzzword || q.buzzwords);
     $("cheatTitle").innerHTML = `<i class="fa-solid fa-bolt"></i> Cheat Sheet (${escapeHTML(STATE.selectedModule?.title || "Modul")})`;
 
     if (items.length === 0) {
       content.innerHTML = `<p class="text-xs text-slate-500 text-center py-8">Belum ada catatan mnemonic atau buzzword pada modul ini.</p>`;
     } else {
-      content.innerHTML = items.map((q, i) => `
-        <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-1.5">
-          <p class="text-[11px] font-bold text-brand-600 dark:text-brand-400">#${i + 1} • ${escapeHTML(q.topic || "Umum")}</p>
-          <p class="text-xs font-semibold">${escapeHTML(q.question || q.vignette || "")}</p>
-          ${q.mnemonic ? `<p class="text-xs text-amber-700 dark:text-amber-300"><b>Mnemonic:</b> ${escapeHTML(q.mnemonic)}</p>` : ""}
-          ${q.buzzword ? `<p class="text-xs text-brand-700 dark:text-brand-300"><b>Buzzword:</b> ${escapeHTML(q.buzzword)}</p>` : ""}
-        </div>
-      `).join("");
+      content.innerHTML = items
+        .map((q, i) => {
+          const bw = Array.isArray(q.buzzwords) ? q.buzzwords.join(", ") : q.buzzword || q.buzzwords || "";
+          return `
+            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-1.5">
+              <p class="text-[11px] font-bold text-brand-600 dark:text-brand-400">#${i + 1} • ${escapeHTML(q.topic || "Umum")}</p>
+              <p class="text-xs font-semibold">${escapeHTML(getQuestionText(q))}</p>
+              ${q.mnemonic ? `<p class="text-xs text-amber-700 dark:text-amber-300"><b>Mnemonic:</b> ${escapeHTML(q.mnemonic)}</p>` : ""}
+              ${bw ? `<p class="text-xs text-brand-700 dark:text-brand-300"><b>Buzzword:</b> ${escapeHTML(bw)}</p>` : ""}
+            </div>`;
+        })
+        .join("");
     }
-
-    const modal = $("cheatModal");
-    modal.classList.remove("hidden");
-    modal.classList.add("flex");
+    openModal("cheatModal");
   });
 
-  $("closeCheatBtn")?.addEventListener("click", () => {
-    $("cheatModal").classList.add("hidden");
-    $("cheatModal").classList.remove("flex");
-  });
+  $("closeCheatBtn")?.addEventListener("click", () => closeModal("cheatModal"));
 }
 
 /* =========================================================
    BOOTSTRAP
    ========================================================= */
-document.addEventListener("DOMContentLoaded", async () => {
+function boot() {
   initTheme();
+  initGlobalHandlers();
   initAuth();
   initCoverControls();
   initQuizControls();
   initResultControls();
   initModals();
-  await loadModulesFromFirestore();
-});
+  ensureModules();
+}
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+else boot();

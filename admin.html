@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Importer & Manajemen Soal — CBT Iris</title>
+  <meta name="robots" content="noindex" />
 
-  <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -23,6 +23,13 @@
               500: '#3b82f6',
               600: '#2563eb',
               700: '#1d4ed8'
+            },
+            medi: {
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              500: '#14b8a6',
+              600: '#0d9488',
+              700: '#0f766e'
             }
           }
         }
@@ -30,14 +37,13 @@
     };
   </script>
 
-  <!-- Google Fonts & Font Awesome -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <link rel="stylesheet" href="css/style.css" />
 
-  <!-- PDF.js -->
+  <!-- PDF.js & Mammoth (DOCX) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script>
     if (window.pdfjsLib) {
@@ -45,11 +51,12 @@
         "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
     }
   </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
 </head>
 
-<body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen antialiased">
+<body class="invisible bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen antialiased">
 
-  <div id="adminToastBox" class="fixed top-4 right-4 z-[100] flex flex-col gap-2"></div>
+  <div id="adminToastBox" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
   <!-- Header Admin -->
   <header class="sticky top-0 z-40 glass border-b border-slate-200 dark:border-slate-800 shadow-sm">
@@ -60,7 +67,7 @@
         </div>
         <div>
           <h1 class="font-display font-bold text-sm sm:text-base">Admin Panel — CBT Iris</h1>
-          <p class="text-[11px] text-slate-500">Upload Batch Soal, Kelola & Edit Soal Tersimpan, Foto Preparat WebP & Pengaduan</p>
+          <p class="text-[11px] text-slate-500">Upload Batch Soal, Kelola & Edit Soal Tersimpan, Foto Preparat & Pengaduan</p>
         </div>
       </div>
 
@@ -99,9 +106,9 @@
               <option value="praktikum">Praktikum (Gambar Preparat + Isian Dinamis)</option>
             </select>
           </div>
-          <button type="submit"
-                  class="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-display font-bold text-xs sm:text-sm shadow transition">
-            <i class="fa-solid fa-plus mr-1"></i> Simpan Modul ke Firestore
+          <button id="createModuleBtn" type="submit"
+                  class="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-display font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-plus"></i> Simpan Modul ke Firestore
           </button>
         </form>
       </section>
@@ -109,16 +116,16 @@
       <!-- 2. Bulk Image Uploader -->
       <section class="bg-white dark:bg-slate-900 rounded-2xl shadow-md border border-slate-200 dark:border-slate-800 p-5 space-y-3">
         <h2 class="font-display font-bold text-base flex items-center gap-2">
-          <i class="fa-solid fa-images text-teal-500"></i> 2. Upload Foto Preparat (Auto-WebP)
+          <i class="fa-solid fa-images text-teal-500"></i> 2. Upload Gambar Soal
         </h2>
         <p class="text-xs text-slate-500 dark:text-slate-400">
-          Pilih banyak foto sekaligus. Otomatis dikompres ke <b>.webp</b> ringan dan dipasangkan ke draf soal.
+          Untuk soal CBT maupun Praktikum. Pilih satu atau banyak gambar, lalu salin URL-nya ke kolom Gambar di draf soal (atau upload langsung per soal di pratinjau). Maks. 10 MB per file.
         </p>
         <input type="file" id="bulkImageInput" accept="image/*" multiple
                class="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:font-semibold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100" />
         <button id="uploadImagesBtn" type="button"
                 class="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-display font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-2">
-          <i class="fa-solid fa-cloud-arrow-up"></i> Upload & Kompres ke WebP
+          <i class="fa-solid fa-cloud-arrow-up"></i> Upload Foto Sekarang
         </button>
         <div id="uploadedImagesList" class="space-y-2 max-h-56 overflow-y-auto pt-1"></div>
       </section>
@@ -187,20 +194,20 @@
         <div class="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-4 bg-slate-50 dark:bg-slate-800/40">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <div>
-              <p class="font-display font-bold text-xs sm:text-sm">Unggah File PDF Soal (Opsional)</p>
-              <p id="pdfExtractStatus" class="text-[11px] text-slate-500 mt-0.5">Mendukung format PDF diktat (Jawaban yang Benar + Penjelasan Mendetail Setiap Opsi).</p>
+              <p class="font-display font-bold text-xs sm:text-sm">Unggah File PDF / DOCX / JSON / TXT (Opsional)</p>
+              <p id="pdfExtractStatus" class="text-[11px] text-slate-500 mt-0.5">Mendukung JSON, Array JS, PDF, DOCX, dan teks bernomor.</p>
             </div>
             <label class="cursor-pointer px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs transition">
-              <i class="fa-solid fa-file-pdf mr-1 text-rose-400"></i> Pilih File PDF
-              <input type="file" id="pdfUploadInput" accept="application/pdf" class="hidden" />
+              <i class="fa-solid fa-file-arrow-up mr-1 text-amber-400"></i> Pilih File Soal
+              <input type="file" id="pdfUploadInput" accept=".pdf,.docx,.json,.txt,.js" class="hidden" />
             </label>
           </div>
         </div>
 
         <div>
-          <label class="text-xs font-bold text-slate-500 uppercase">Tempel Teks Soal Bernomor atau Array JSON</label>
+          <label class="text-xs font-bold text-slate-500 uppercase">Tempel Teks Soal Bernomor atau Array JSON / JS</label>
           <textarea id="rawImportTextarea" rows="8"
-                    placeholder="Tempel hasil ekstrak PDF atau teks soal bernomor di sini..."
+                    placeholder="Tempel hasil ekstrak PDF, JSON, atau teks soal bernomor di sini..."
                     class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3.5 text-xs font-mono leading-relaxed focus:border-brand-500 focus:outline-none"></textarea>
         </div>
 
@@ -245,7 +252,7 @@
     </div>
   </main>
 
-  <!-- MODAL: EDIT SOAL (LANGSUNG INPUT OPSI A–E TANPA JSON) -->
+  <!-- MODAL: EDIT SOAL -->
   <div id="quickEditModal" class="hidden fixed inset-0 z-[95] bg-slate-950/75 backdrop-blur-sm items-center justify-center p-3">
     <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[92vh] overflow-hidden flex flex-col">
       <div class="px-5 py-4 bg-brand-600 text-white flex items-center justify-between">
@@ -256,8 +263,8 @@
       </div>
 
       <div class="p-5 overflow-y-auto space-y-3 text-xs flex-1">
+        <input type="hidden" id="editModuleId" />
         <input type="hidden" id="editQId" />
-        <input type="hidden" id="editQReportId" />
 
         <div>
           <label class="font-bold text-slate-500 uppercase">Topik</label>
@@ -269,9 +276,11 @@
           <textarea id="editQVignette" rows="3" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5"></textarea>
         </div>
 
+        <img id="editQImagePreview" alt="Pratinjau gambar" class="hidden max-h-40 rounded-xl border border-slate-200 dark:border-slate-700 object-contain bg-slate-50 dark:bg-slate-800" />
+
         <div class="grid sm:grid-cols-2 gap-3">
           <div>
-            <label class="font-bold text-slate-500 uppercase">URL Gambar (Opsional)</label>
+            <label class="font-bold text-slate-500 uppercase">URL Gambar (Opsional, kosongkan untuk menghapus)</label>
             <input type="text" id="editQImageUrl" placeholder="https://..." class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
           </div>
           <div>
@@ -280,7 +289,7 @@
           </div>
         </div>
 
-        <!-- Khusus CBT: Input Opsi A-E langsung -->
+        <!-- Khusus CBT -->
         <div id="editCbtFields" class="space-y-2">
           <label class="font-bold text-slate-500 uppercase block">Pilihan Jawaban (A–E)</label>
           <div class="grid gap-1.5">
@@ -299,6 +308,7 @@
         <!-- Khusus Praktikum -->
         <div id="editPrakFields" class="hidden">
           <label class="font-bold text-slate-500 uppercase">Konfigurasi Kolom & Sinonim Jawaban Praktikum (JSON)</label>
+          <p class="text-[11px] text-slate-500 mt-0.5">Format: [{"label":"Spesies","acceptedAnswers":["P. falciparum","Plasmodium falciparum"],"matchMode":"strict"}]. Gunakan "matchMode":"keyword" untuk kolom deskripsi (benar bila memuat salah satu kata kunci).</p>
           <textarea id="editPrakJson" rows="6" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 font-mono"></textarea>
         </div>
 
@@ -313,7 +323,7 @@
             <input type="text" id="editQMnemonic" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
           </div>
           <div>
-            <label class="font-bold text-slate-500 uppercase">Buzzwords (Pisahkan koma)</label>
+            <label class="font-bold text-slate-500 uppercase">Buzzword</label>
             <input type="text" id="editQBuzzwords" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
           </div>
         </div>

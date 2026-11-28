@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Hanya akun admin (Google, email terverifikasi)
+    function isAdmin() {
+      return request.auth != null
+          && request.auth.token.email == 's.winanda14@gmail.com'
+          && request.auth.token.email_verified == true;
+    }
+
+    // Modul & soal: semua orang boleh membaca, hanya admin yang boleh menulis
+    match /modules/{moduleId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /questions/{questionId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Pengaduan: siapa pun boleh mengirim (termasuk guest), hanya admin yang boleh membaca/mengubah
+    match /reports/{reportId} {
+      allow create: if request.resource.data.status == 'open'
+                    && request.resource.data.description is string
+                    && request.resource.data.description.size() <= 2000;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Sesi latihan: hanya milik user yang bersangkutan
+    match /users/{uid}/sessions/{sessionId} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}
