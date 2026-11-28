@@ -73,7 +73,6 @@ async function handleBulkImageUpload() {
     return;
   }
 
-  // Urutkan file secara natural (misal: 1.jpg, 2.jpg, ..., 10.jpg)
   files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
   const btn = document.getElementById("uploadImagesBtn");
@@ -93,7 +92,6 @@ async function handleBulkImageUpload() {
 
       uploadedResults.push({ originalName: file.name, url });
 
-      // Jika sudah ada draf soal hasil parse, otomatis pasangkan URL berdasarkan urutan
       if (parsedDraftQuestions[i]) {
         parsedDraftQuestions[i].image_url = url;
       }
@@ -130,7 +128,7 @@ async function handleBulkImageUpload() {
 }
 
 // ============================================================================
-// 2. EKSTRAKSI TEKS DARI FILE PDF (MENGGUNAKAN PDF.JS)
+// 2. EKSTRAKSI TEKS DARI FILE PDF DENGAN PEMULIHAN BARIS OTOMATIS
 // ============================================================================
 
 async function handlePdfFileExtract(event) {
@@ -143,23 +141,41 @@ async function handlePdfFileExtract(event) {
   try {
     const arrayBuffer = await file.arrayBuffer();
     const pdfjsLib = window.pdfjsLib;
-    if (!pdfjsLib) {
-      throw new Error("Library PDF.js belum termuat");
-    }
+    if (!pdfjsLib) throw new Error("Library PDF.js belum termuat");
 
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-    let fullText = "";
+    let rawJoined = "";
 
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       statusEl.textContent = `Mengekstrak halaman ${pageNum} dari ${pdf.numPages}...`;
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
-      const pageLines = textContent.items.map(item => item.str).join(" ");
-      fullText += `\n${pageLines}`;
+
+      // Gabungkan berdasarkan posisi Y (baris visual PDF) agar baris baru terjaga
+      let lastY = null;
+      let pageText = "";
+      for (const item of textContent.items) {
+        const y = item.transform ? item.transform[5] : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+          pageText += "\n" + item.str;
+        } else {
+          pageText += (pageText.endsWith(" ") || item.str.startsWith(" ") ? "" : " ") + item.str;
+        }
+        lastY = y;
+      }
+      rawJoined += "\n" + pageText;
     }
 
-    document.getElementById("rawImportTextarea").value = fullText.trim();
-    statusEl.textContent = `Berhasil mengekstrak ${pdf.numPages} halaman PDF. Klik "Parse & Pratinjau Soal".`;
+    // Normalisasi penanda soal & bagian kunci agar selalu dimulai di baris baru
+    const normalized = rawJoined
+      .replace(/\s+(\d{1,3}\.\s+(?=[A-Z]))/g, "\n$1")
+      .replace(/\s+(Jawaban yang Benar\s*:)/gi, "\n$1")
+      .replace(/\s+(Penjelasan Mendetail Setiap Opsi\s*:)/gi, "\n$1")
+      .replace(/\s+(Ringkasan Belajar)/gi, "\n$1")
+      .trim();
+
+    document.getElementById("rawImportTextarea").value = normalized;
+    statusEl.textContent = `Berhasil mengekstrak ${pdf.numPages} halaman PDF. Klik "1. Parse & Pratinjau Soal".`;
     showAdminToast(`Teks dari ${pdf.numPages} halaman PDF siap diparse!`, "success");
   } catch (err) {
     statusEl.textContent = `Gagal membaca PDF: ${err.message}`;
@@ -168,15 +184,15 @@ async function handlePdfFileExtract(event) {
 }
 
 // ============================================================================
-// 3. PARSER OTOMATIS SOAL (JSON / FORMAT TEKS CBT / FORMAT TEKS PRAKTIKUM)
+// 3. PARSER OTOMATIS SOAL (JSON / FORMAT DIKTAT PDF / FORMAT STANDAR)
 // ============================================================================
 
 function parseRawInputToQuestions() {
   const raw = document.getElementById("rawImportTextarea").value.trim();
   const moduleId = document.getElementById("targetModuleSelect").value;
   const defaultTopic = document.getElementById("defaultTopicInput").value.trim() || "Umum";
-  const engineType = document.getElementById("importEngineType").value; // "cbt" | "praktikum"
-  const prakFieldPreset = document.getElementById("prakFieldPreset").value; // "1col" | "3col"
+  const engineType = document.getElementById("importEngineType").value;
+  const prakFieldPreset = document.getElementById("prakFieldPreset").value;
 
   if (!moduleId) {
     showAdminToast("Pilih atau buat Modul tujuan terlebih dahulu", "warning");
@@ -224,16 +240,96 @@ function parseRawInputToQuestions() {
     }
   }
 
-  // B. Parsing Teks Terstruktur (Mendukung ratusan soal bernomor 1., 2., 3., ...)
-  const blocks = raw
-    .split(/\n(?=\d+[\.\)]\s)/)
+  // Pastikan nomor soal terpecah meski pengguna mem-paste 1 paragraf panjang
+  const preparedText = raw
+    .replace(/(^|\s)(\d{1,3}[\.\)]\s+(?=[A-Z]))/g, "\n$2")
+    .replace(/\s*(Jawaban yang Benar\s*:)/gi, "\n$1")
+    .replace(/\s*(Penjelasan Mendetail Setiap Opsi\s*:)/gi, "\n$1")
+    .replace(/\s*(?:💡\s*)?(Ringkasan Belajar)/gi, "\n$1")
+    .trim();
+
+  const blocks = preparedText
+    .split(/\n(?=\d{1,3}[\.\)]\s)/)
     .map(b => b.trim())
     .filter(Boolean);
 
   parsedDraftQuestions = blocks.map((block, idx) => {
-    const cleanBlock = block.replace(/^\d+[\.\)]\s*/, "");
+    const cleanBlock = block.replace(/^\d{1,3}[\.\)]\s*/, "").trim();
 
-    // Ekstrak metadata tambahan (Topik, Pembahasan, Mnemonic, Buzzword, Gambar)
+    // Deteksi apakah blok memakai format Diktat ("Jawaban yang Benar:" & "Penjelasan Mendetail Setiap Opsi:")
+    const isDiktatFormat = /Jawaban yang Benar\s*:/i.test(cleanBlock);
+
+    if (engineType === "cbt" && isDiktatFormat) {
+      const vignettePart = cleanBlock.split(/Jawaban yang Benar\s*:/i)[0].trim();
+
+      // Ambil kunci jawaban (huruf setelah "Jawaban yang Benar:")
+      const ansHeaderMatch = cleanBlock.match(/Jawaban yang Benar\s*:\s*([a-eA-E])[\.\)]/i);
+      const answerKey = ansHeaderMatch ? [ansHeaderMatch[1].toUpperCase()] : ["A"];
+
+      // Ekstrak bagian Penjelasan Mendetail Setiap Opsi
+      const detailSectionMatch = cleanBlock.match(
+        /Penjelasan Mendetail Setiap Opsi\s*:([\s\S]*?)(?=Ringkasan Belajar|Mnemonic\s*:|Buzzwords?\s*:|$)/i
+      );
+      const detailSection = detailSectionMatch ? detailSectionMatch[1].trim() : "";
+
+      const options = {};
+      const optionExplanations = [];
+      const letters = ["a", "b", "c", "d", "e"];
+
+      letters.forEach((letLow, i) => {
+        const nextLet = letters[i + 1];
+        const optRegex = nextLet
+          ? new RegExp(`(?:•|\\n|^)\\s*${letLow}[\\.\\)]\\s*([\\s\\S]*?)(?=(?:•|\\n)\\s*${nextLet}[\\.\\)]\\s|$)`, "i")
+          : new RegExp(`(?:•|\\n|^)\\s*${letLow}[\\.\\)]\\s*([\\s\\S]*)$`, "i");
+
+        const m = detailSection.match(optRegex);
+        if (m) {
+          const fullOptSegment = m[1].replace(/\s+/g, " ").trim();
+          // Pisahkan teks opsi (sebelum "(BENAR)" / "(SALAH)") dengan penjelasan mekanismenya
+          const splitStatus = fullOptSegment.match(/^(.*?)\s*\((BENAR|SALAH[^\)]*)\)\s*(.*)$/i);
+          if (splitStatus) {
+            options[letLow.toUpperCase()] = splitStatus[1].trim();
+            optionExplanations.push(
+              `• ${letLow.toUpperCase()} (${splitStatus[2].toUpperCase()}): ${splitStatus[3].trim()}`
+            );
+          } else {
+            options[letLow.toUpperCase()] = fullOptSegment.slice(0, 120);
+            optionExplanations.push(`• ${letLow.toUpperCase()}: ${fullOptSegment}`);
+          }
+        }
+      });
+
+      // Ekstrak Mnemonic, Buzzwords, & Pitfall
+      const mnemonicMatch = cleanBlock.match(/Mnemonic\s*:\s*([\s\S]*?)(?=•\s*Buzzwords?|Buzzwords?\s*:|•\s*Pitfall|Pitfall\s*:|$)/i);
+      const buzzwordMatch = cleanBlock.match(/Buzzwords?\s*:\s*([\s\S]*?)(?=•\s*Pitfall|Pitfall\s*:|•\s*Mnemonic|$)/i);
+      const pitfallMatch = cleanBlock.match(/Pitfall\s*:\s*([\s\S]*)$/i);
+
+      const mnemonic = mnemonicMatch ? mnemonicMatch[1].replace(/[•\s]+$/, "").trim() : "";
+      const buzzwords = buzzwordMatch
+        ? buzzwordMatch[1]
+            .replace(/[•\s]+$/, "")
+            .split(/[,;|]/)
+            .map(s => s.trim())
+            .filter(Boolean)
+        : [];
+      const pitfallText = pitfallMatch ? `\n\n⚠️ Pitfall: ${pitfallMatch[1].trim()}` : "";
+
+      return {
+        order: idx + 1,
+        module_id: moduleId,
+        engine_type: "cbt",
+        topic: defaultTopic,
+        vignette: vignettePart,
+        image_url: "",
+        options,
+        answer_key: answerKey,
+        explanation: `${optionExplanations.join("\n")}${pitfallText}`.trim(),
+        mnemonic,
+        buzzwords
+      };
+    }
+
+    // Format Standar (A. B. C. D. E. + Jawaban: + Pembahasan:)
     const topicMatch = cleanBlock.match(/(?:Topik|Topic)\s*:\s*(.+)/i);
     const explainMatch = cleanBlock.match(/(?:Pembahasan|Explanation)\s*:\s*([\s\S]*?)(?=\n(?:Mnemonic|Buzzword|Gambar|Jawaban|Kunci|Spesies|Stadium|Karakteristik)\s*:|$)/i);
     const mnemonicMatch = cleanBlock.match(/(?:Mnemonic|Jembatan Keledai)\s*:\s*([\s\S]*?)(?=\n(?:Buzzword|Pembahasan|Gambar)\s*:|$)/i);
@@ -249,7 +345,6 @@ function parseRawInputToQuestions() {
     const imageUrl = imageMatch ? imageMatch[1].trim() : "";
 
     if (engineType === "praktikum") {
-      // Parsing Praktikum (1 kolom atau 3 kolom)
       const vignettePart = cleanBlock.split(/\n(?:Spesies|Jawaban|Kunci|Stadium|Karakteristik|Pembahasan|Mnemonic|Buzzword|Gambar)\s*:/i)[0].trim();
 
       if (prakFieldPreset === "1col") {
@@ -279,7 +374,6 @@ function parseRawInputToQuestions() {
           buzzwords
         };
       } else {
-        // Preset 3 Kolom (Spesies, Stadium, Karakteristik)
         const spMatch = cleanBlock.match(/(?:Spesies|Kunci|Jawaban)\s*:\s*(.+)/i);
         const stMatch = cleanBlock.match(/(?:Stadium|Stage)\s*:\s*(.+)/i);
         const chMatch = cleanBlock.match(/(?:Karakteristik|Ciri)\s*:\s*(.+)/i);
@@ -320,7 +414,6 @@ function parseRawInputToQuestions() {
         };
       }
     } else {
-      // Parsing CBT (Opsi A-E & Kunci Tunggal/Ganda)
       const vignettePart = cleanBlock.split(/\nA[\.\)]\s/)[0].trim();
       const options = {};
       ["A", "B", "C", "D", "E"].forEach(letter => {
@@ -375,7 +468,7 @@ function renderDraftPreviewList() {
       const keyDisplay =
         q.engine_type === "praktikum"
           ? (q.fields || []).map(f => `${f.label}: ${(f.accepted_answers || []).join(" / ")}`).join(" | ")
-          : `Kunci: ${(q.answer_key || []).join(", ")}`;
+          : `Kunci: ${(q.answer_key || []).join(", ")} (${Object.keys(q.options || {}).length} opsi)`;
 
       return `
         <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-2 text-xs">
@@ -387,7 +480,7 @@ function renderDraftPreviewList() {
               Hapus
             </button>
           </div>
-          <p class="text-slate-700 dark:text-slate-200 line-clamp-2">${escapeHTML(q.vignette)}</p>
+          <p class="text-slate-700 dark:text-slate-200 line-clamp-2 font-medium">${escapeHTML(q.vignette)}</p>
           ${q.image_url ? `<p class="text-[11px] text-teal-600 dark:text-teal-400 truncate"><i class="fa-regular fa-image mr-1"></i>${escapeHTML(q.image_url)}</p>` : ""}
           <p class="font-semibold text-emerald-700 dark:text-emerald-400">${escapeHTML(keyDisplay)}</p>
           <div class="flex flex-wrap gap-2 text-[11px] text-slate-500">
@@ -423,7 +516,6 @@ async function publishDraftQuestionsToFirestore() {
   btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan ke Firestore...`;
 
   try {
-    // Firestore writeBatch maksimal 500 operasi per batch -> bagi per 400 agar aman
     const CHUNK_SIZE = 400;
     for (let i = 0; i < parsedDraftQuestions.length; i += CHUNK_SIZE) {
       const chunk = parsedDraftQuestions.slice(i, i + CHUNK_SIZE);
@@ -440,7 +532,6 @@ async function publishDraftQuestionsToFirestore() {
       await batch.commit();
     }
 
-    // Perbarui total soal & daftar topik pada dokumen modul
     const allModuleQs = await IrisDB.fetchQuestionsByModule(moduleId);
     const uniqueTopics = [...new Set(allModuleQs.map(q => q.topic || "Umum"))];
     await sdk.updateDoc(sdk.doc(db, "modules", moduleId), {
@@ -457,7 +548,7 @@ async function publishDraftQuestionsToFirestore() {
     showAdminToast("Gagal menyimpan ke Firestore: " + err.message, "error");
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `<i class="fa-solid fa-database"></i> Publish Semua ke Firestore`;
+    btn.innerHTML = `<i class="fa-solid fa-database"></i> 2. Publish Semua ke Firestore`;
   }
 }
 
