@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="id" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CBT Iris — Latihan Terpadu CBT & Praktikum</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['Poppins', 'sans-serif']
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              400: '#60a5fa',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              900: '#1e3a8a'
+            },
+            medi: {
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              400: '#2dd4bf',
+              500: '#14b8a6',
+              600: '#0d9488',
+              700: '#0f766e'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Google Fonts & Font Awesome -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+
+<body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen antialiased">
+
+  <!-- Toast & Popup Streak -->
+  <div id="toastBox" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none"></div>
+
+  <div id="energyPop" class="fixed inset-0 z-[95] hidden items-center justify-center pointer-events-none">
+    <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl px-8 py-6 text-center animate-pop border-2 border-emerald-400">
+      <div class="text-5xl mb-2">⚡</div>
+      <p class="font-display font-bold text-lg text-emerald-600 dark:text-emerald-400">Streak 5 Benar!</p>
+      <p class="text-sm text-slate-600 dark:text-slate-300">Energi +10</p>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- HEADER UTAMA                                                           -->
+  <!-- ====================================================================== -->
+  <header id="appHeader" class="sticky top-0 z-40 glass border-b border-slate-200 dark:border-slate-800 shadow-sm">
+    <div class="max-w-6xl mx-auto px-3 sm:px-5 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-600 to-medi-500 flex items-center justify-center text-white shadow-md shrink-0">
+          <i class="fa-solid fa-eye text-base"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="font-display font-bold text-sm sm:text-base leading-tight truncate">CBT Iris</h1>
+          <p class="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate">Dual-Engine · CBT & Praktikum</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <a href="admin.html" data-tt="Admin & Upload Soal"
+           class="tt px-2.5 h-9 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-brand-100 dark:hover:bg-brand-900/40 hover:text-brand-700 dark:hover:text-brand-300 transition flex items-center gap-1.5 text-xs font-semibold">
+          <i class="fa-solid fa-cloud-arrow-up"></i>
+          <span class="hidden sm:inline">Admin</span>
+        </a>
+        <button id="cheatSheetBtn" data-tt="Cheat Sheet"
+                class="tt w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/70 transition flex items-center justify-center">
+          <i class="fa-solid fa-bolt text-sm"></i>
+        </button>
+        <button id="themeToggle" data-tt="Mode Gelap/Terang"
+                class="tt w-9 h-9 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition flex items-center justify-center">
+          <i id="themeIcon" class="fa-solid fa-moon text-sm"></i>
+        </button>
+        <button id="resetAllBtn" data-tt="Reset Progres Lokal"
+                class="tt w-9 h-9 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-300 hover:bg-rose-200 dark:hover:bg-rose-900/70 transition flex items-center justify-center">
+          <i class="fa-solid fa-rotate-left text-sm"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-3 sm:px-5 py-5 sm:py-8">
+
+    <!-- ==================================================================== -->
+    <!-- HALAMAN 1: COVER & PEMILIHAN MODUL                                   -->
+    <!-- ==================================================================== -->
+    <section id="pageCover" class="animate-fadeIn">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+
+        <!-- Banner Hero -->
+        <div class="bg-gradient-to-br from-brand-600 via-brand-500 to-medi-600 px-6 sm:px-10 py-7 sm:py-9 text-white">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div class="flex items-center gap-2 mb-1.5">
+                <i class="fa-solid fa-graduation-cap text-xl"></i>
+                <span class="text-xs font-semibold tracking-widest uppercase opacity-90">Platform Evaluasi Terpadu</span>
+              </div>
+              <h2 class="font-display text-2xl sm:text-4xl font-extrabold leading-tight">CBT Iris</h2>
+              <p class="mt-1.5 text-xs sm:text-sm opacity-90 max-w-xl">
+                Latihan soal CBT (Pilihan Tunggal & Ganda) serta Identifikasi Praktikum dinamis berbasis Cloud Firestore.
+              </p>
+            </div>
+
+            <!-- Panel Akun Google / Guest -->
+            <div class="bg-white/15 backdrop-blur-md rounded-xl p-3.5 border border-white/25 min-w-[240px]">
+              <div id="authGuestBox" class="space-y-2">
+                <p class="text-[11px] font-medium opacity-95">Login Google untuk sinkronisasi progres lintas perangkat:</p>
+                <div class="flex gap-2">
+                  <button id="googleLoginBtn" type="button"
+                          class="flex-1 py-2 px-3 rounded-lg bg-white text-slate-800 hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition">
+                    <i class="fa-brands fa-google text-rose-500"></i> Login Google
+                  </button>
+                  <button id="guestModeBtn" type="button"
+                          class="py-2 px-3 rounded-lg bg-slate-900/40 hover:bg-slate-900/60 text-white font-semibold text-xs transition">
+                    Guest
+                  </button>
+                </div>
+              </div>
+
+              <div id="authUserBox" class="hidden flex items-center justify-between gap-2.5">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <img id="userAvatar" src="" alt="Avatar" class="w-9 h-9 rounded-full border-2 border-white shrink-0" />
+                  <div class="min-w-0">
+                    <p id="userDisplayName" class="font-display font-bold text-xs truncate">Mahasiswa</p>
+                    <p id="userEmailLabel" class="text-[10px] opacity-85 truncate">Tersinkron</p>
+                  </div>
+                </div>
+                <button id="logoutBtn" type="button" title="Logout"
+                        class="w-8 h-8 rounded-lg bg-rose-500/80 hover:bg-rose-600 text-white flex items-center justify-center shrink-0 transition">
+                  <i class="fa-solid fa-right-from-bracket text-xs"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Konten Cover -->
+        <div class="p-5 sm:p-8 grid lg:grid-cols-3 gap-6">
+
+          <!-- Kolom Kiri (2/3): Pilih Modul & Pengaturan -->
+          <div class="lg:col-span-2 space-y-6">
+
+            <!-- 1. Pilih Modul -->
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <h3 class="font-display font-bold text-base flex items-center gap-2 text-slate-800 dark:text-slate-100">
+                  <i class="fa-solid fa-layer-group text-brand-500"></i> 1. Pilih Modul Mata Kuliah / Blok
+                </h3>
+                <a href="admin.html" class="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline">
+                  + Tambah / Upload Soal
+                </a>
+              </div>
+              <div id="moduleGrid" class="grid sm:grid-cols-2 gap-3"></div>
+            </div>
+
+            <!-- 2. Pengaturan Latihan -->
+            <div class="space-y-3">
+              <h3 class="font-display font-bold text-base flex items-center gap-2 text-slate-800 dark:text-slate-100">
+                <i class="fa-solid fa-sliders text-brand-500"></i> 2. Pengaturan Sesi
+              </h3>
+
+              <div class="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Mode Pembahasan</label>
+                  <div class="mt-1.5 grid grid-cols-2 gap-1.5">
+                    <button type="button" data-mode="instant"
+                            class="modeBtn opt-btn rounded-xl border-2 border-brand-500 bg-brand-50 dark:bg-brand-900/30 py-2 px-2 text-xs font-bold text-brand-700 dark:text-brand-300 flex items-center justify-center gap-1">
+                      <i class="fa-solid fa-bolt"></i> Instan
+                    </button>
+                    <button type="button" data-mode="exam"
+                            class="modeBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1">
+                      <i class="fa-solid fa-clock"></i> Ujian
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Gamifikasi Energi</label>
+                  <div class="mt-1.5 grid grid-cols-2 gap-1.5">
+                    <button type="button" data-gamif="on"
+                            class="gamifBtn opt-btn rounded-xl border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 py-2 px-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1">
+                      <i class="fa-solid fa-heart-pulse"></i> Aktif
+                    </button>
+                    <button type="button" data-gamif="off"
+                            class="gamifBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1">
+                      <i class="fa-solid fa-infinity"></i> Bebas
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Urutan Soal</label>
+                  <div class="mt-1.5 grid grid-cols-2 gap-1.5">
+                    <button type="button" data-order="seq"
+                            class="orderBtn opt-btn rounded-xl border-2 border-brand-500 bg-brand-50 dark:bg-brand-900/30 py-2 px-2 text-xs font-bold text-brand-700 dark:text-brand-300 flex items-center justify-center gap-1">
+                      <i class="fa-solid fa-list-ol"></i> Urut
+                    </button>
+                    <button type="button" data-order="shuffle"
+                            class="orderBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1">
+                      <i class="fa-solid fa-shuffle"></i> Acak
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panduan Singkat -->
+            <div class="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
+              <p class="font-display font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <i class="fa-solid fa-circle-info text-brand-500"></i> Fitur & Shortcut Keyboard
+              </p>
+              <p>• <b>Mode CBT:</b> Tekan <code>A–E</code> untuk memilih opsi (mendukung pilihan tunggal & ganda), <code>Enter</code> untuk submit.</p>
+              <p>• <b>Mode Praktikum:</b> Kolom isian menyesuaikan format soal (1 kolom hingga multi-kolom) dengan koreksi toleransi ejaan & kata kunci.</p>
+              <p>• <b>Pengaduan Soal:</b> Klik ikon <i class="fa-solid fa-triangle-exclamation text-rose-500"></i> di layar soal jika menemukan gambar hilang atau kunci jawaban keliru.</p>
+            </div>
+
+          </div>
+
+          <!-- Kolom Kanan (1/3): Filter Topik & Tombol Mulai -->
+          <div class="space-y-4">
+            <div class="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-4 border border-slate-200 dark:border-slate-700">
+              <h3 class="font-display font-bold text-sm flex items-center gap-2 mb-1 text-slate-800 dark:text-slate-100">
+                <i class="fa-solid fa-filter text-medi-500"></i> 3. Filter Topik
+              </h3>
+              <p id="topicHint" class="text-[11px] text-slate-500 dark:text-slate-400 mb-3 italic">Pilih modul terlebih dahulu...</p>
+              <div class="flex gap-2 mb-3">
+                <button id="selectAllTopics" type="button"
+                        class="text-xs font-semibold px-2.5 py-1 rounded-md bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 hover:bg-brand-200 transition">
+                  Pilih Semua
+                </button>
+                <button id="clearAllTopics" type="button"
+                        class="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 transition">
+                  Kosongkan
+                </button>
+              </div>
+              <div id="topicFilterBox" class="max-h-72 overflow-y-auto space-y-1.5 pr-1"></div>
+            </div>
+
+            <div class="bg-gradient-to-br from-brand-600 to-medi-600 rounded-xl p-4 text-white shadow-lg">
+              <p class="text-[11px] uppercase tracking-widest opacity-85">Total Soal Terpilih</p>
+              <p id="selectedCount" class="font-display text-4xl font-extrabold mt-0.5">0</p>
+              <p id="selectedCountLabel" class="text-xs opacity-85 mt-1">dari 0 soal tersedia</p>
+            </div>
+
+            <div class="space-y-2.5">
+              <button id="startBtn" type="button"
+                      class="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-display font-bold text-base py-3.5 rounded-xl shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2 active:scale-[.98]">
+                <i class="fa-solid fa-play"></i> Mulai Latihan Baru
+              </button>
+
+              <!-- Daftar Tombol Lanjutkan Progres per Modul -->
+              <div id="resumeSessionsWrap" class="hidden space-y-2"></div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- HALAMAN 2: AREA PENGERJAAN SOAL (DUAL-ENGINE RENDERER)               -->
+    <!-- ==================================================================== -->
+    <section id="pageQuiz" class="hidden animate-fadeIn">
+
+      <!-- Bar Status Atas -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-4">
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm">
+          <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Progres</p>
+          <div class="flex items-center gap-2 mt-1">
+            <p id="progText" class="font-display font-bold text-lg">0/0</p>
+            <div class="flex-1 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+              <div id="progBar" class="h-full bg-brand-500 transition-all duration-300" style="width:0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="timerCard" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm hidden">
+          <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Sisa Waktu</p>
+          <p id="timerText" class="font-display font-bold text-lg text-rose-600 dark:text-rose-400 mt-1">00:00</p>
+        </div>
+
+        <div id="energyCard" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm">
+          <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Energi</p>
+          <div class="flex items-center gap-2 mt-1">
+            <i class="fa-solid fa-heart text-rose-500 text-sm"></i>
+            <p id="energyText" class="font-display font-bold text-lg">100</p>
+          </div>
+          <div class="mt-1.5 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+            <div id="energyBar" class="energy-bar h-full bg-emerald-500" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm flex items-center justify-between">
+          <div>
+            <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Aksi Soal</p>
+            <p class="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">Tandai / Lapor</p>
+          </div>
+          <div class="flex gap-1.5">
+            <button id="bookmarkBtn" type="button" data-tt="Bookmark (M)"
+                    class="tt w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition flex items-center justify-center">
+              <i id="bookmarkIcon" class="fa-regular fa-flag text-sm"></i>
+            </button>
+            <button id="vignetteZoomBtn" type="button" data-tt="Perbesar Teks"
+                    class="tt w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition flex items-center justify-center">
+              <i class="fa-solid fa-magnifying-glass-plus text-sm"></i>
+            </button>
+            <button id="reportBtn" type="button" data-tt="Laporkan Soal"
+                    class="tt w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/70 transition flex items-center justify-center text-rose-500">
+              <i class="fa-solid fa-triangle-exclamation text-sm"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Layout Utama: Kartu Soal + Sidebar Navigasi -->
+      <div class="grid lg:grid-cols-[1fr_275px] gap-4">
+
+        <!-- Kiri: Kartu Soal Dinamis -->
+        <div class="space-y-4">
+          <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <!-- Header Soal -->
+            <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span id="qNumberBadge" class="w-9 h-9 rounded-lg bg-brand-600 text-white font-display font-bold flex items-center justify-center text-sm shadow shrink-0">1</span>
+                <div class="min-w-0">
+                  <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Modul & Topik</p>
+                  <p id="qTopicLabel" class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">Topik</p>
+                </div>
+              </div>
+              <button id="hintBtn" type="button"
+                      class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 hover:bg-amber-200 transition flex items-center gap-1.5 shrink-0">
+                <i class="fa-solid fa-lightbulb"></i> Hint (−5)
+              </button>
+            </div>
+
+            <!-- Kontainer Render Dinamis (Diisi oleh engine-cbt.js atau engine-praktikum.js) -->
+            <div id="engineContainer"></div>
+
+            <!-- Panel Hint -->
+            <div id="hintPanel" class="hidden mx-5 mb-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+              <p class="font-bold flex items-center gap-1.5 mb-1"><i class="fa-solid fa-lightbulb"></i> Petunjuk Konsep</p>
+              <p id="hintText"></p>
+            </div>
+
+            <!-- Tingkat Keyakinan -->
+            <div class="px-5 pb-4 pt-2">
+              <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">Tingkat Keyakinan</p>
+              <div class="grid grid-cols-3 gap-2">
+                <button type="button" data-conf="yakin"
+                        class="confBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-emerald-400 transition flex items-center justify-center gap-1.5">
+                  <i class="fa-solid fa-circle-check text-emerald-500"></i> Yakin
+                </button>
+                <button type="button" data-conf="ragu"
+                        class="confBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-amber-400 transition flex items-center justify-center gap-1.5">
+                  <i class="fa-solid fa-circle-question text-amber-500"></i> Ragu
+                </button>
+                <button type="button" data-conf="tebak"
+                        class="confBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-rose-400 transition flex items-center justify-center gap-1.5">
+                  <i class="fa-solid fa-dice text-rose-500"></i> Tebak
+                </button>
+              </div>
+            </div>
+
+            <!-- Bar Tombol Navigasi & Submit -->
+            <div class="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
+              <button id="prevBtn" type="button"
+                      class="text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 transition flex items-center gap-1.5 disabled:opacity-40">
+                <i class="fa-solid fa-arrow-left"></i> Sebelumnya
+              </button>
+              <div class="flex gap-2">
+                <button id="submitBtn" type="button"
+                        class="text-xs sm:text-sm font-bold px-5 py-2 rounded-xl bg-brand-600 text-white hover:bg-brand-700 transition shadow flex items-center gap-1.5 disabled:opacity-50">
+                  <i class="fa-solid fa-paper-plane"></i> Submit Jawaban
+                </button>
+                <button id="nextBtn" type="button"
+                        class="text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 transition flex items-center gap-1.5 disabled:opacity-40">
+                  Selanjutnya <i class="fa-solid fa-arrow-right"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel Pembahasan Instan (Pembahasan, Mnemonic, Buzzword) -->
+          <div id="instantExplain" class="hidden bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 overflow-hidden animate-slideUp"></div>
+        </div>
+
+        <!-- Kanan: Sidebar Palet Navigasi -->
+        <aside class="lg:sticky lg:top-20 h-fit space-y-3">
+          <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 p-4">
+            <div class="flex items-center justify-between mb-2.5">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <i class="fa-solid fa-table-cells mr-1"></i> Navigasi Soal
+              </span>
+              <span id="answeredBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300">0/0</span>
+            </div>
+
+            <div id="navPalette" class="grid grid-cols-6 gap-1.5 max-h-72 overflow-y-auto p-1"></div>
+
+            <div class="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+              <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-emerald-500"></span> Benar</div>
+              <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-amber-500"></span> Sebagian</div>
+              <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-rose-500"></span> Salah</div>
+              <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded border-2 border-amber-400"></span> Bookmark</div>
+            </div>
+          </div>
+
+          <button id="finishBtn" type="button"
+                  class="w-full bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white font-display font-bold text-sm py-3 rounded-xl shadow-lg transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-flag-checkered"></i> Selesai & Lihat Hasil
+          </button>
+
+          <button id="pauseSaveBtn" type="button"
+                  class="w-full bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs py-2.5 rounded-xl transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-floppy-disk"></i> Simpan Progres & Keluar
+          </button>
+        </aside>
+
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- HALAMAN 3: HASIL LATIHAN & ANALITIK                                  -->
+    <!-- ==================================================================== -->
+    <section id="pageResult" class="hidden animate-fadeIn space-y-6">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div class="px-6 py-7 text-center text-white bg-gradient-to-br from-brand-600 to-medi-600">
+          <p class="text-xs uppercase tracking-widest opacity-90 font-semibold">Evaluasi Selesai</p>
+          <h2 class="font-display text-2xl sm:text-3xl font-extrabold mt-1">Hasil Latihan CBT Iris</h2>
+        </div>
+
+        <div class="p-5 sm:p-8 grid lg:grid-cols-3 gap-6">
+          <div class="flex flex-col items-center justify-center">
+            <div class="relative w-44 h-44">
+              <svg class="w-full h-full -rotate-90" viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" class="text-slate-200 dark:text-slate-800" stroke-width="11"></circle>
+                <circle id="ringProgress" cx="60" cy="60" r="52" fill="none" stroke="#2563eb" stroke-width="11" stroke-linecap="round" class="ring-anim" stroke-dasharray="326.7" stroke-dashoffset="326.7"></circle>
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center">
+                <p id="scoreBig" class="font-display text-4xl font-extrabold">0%</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Skor Akhir</p>
+              </div>
+            </div>
+            <div id="passBadge" class="mt-4 px-5 py-2 rounded-full font-display font-bold text-sm shadow">—</div>
+          </div>
+
+          <div class="lg:col-span-2 space-y-4">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3 text-center">
+                <p id="statCorrect" class="font-display text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">0</p>
+                <p class="text-[10px] uppercase font-bold text-slate-500">Benar</p>
+              </div>
+              <div class="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 p-3 text-center">
+                <p id="statWrong" class="font-display text-2xl font-extrabold text-rose-600 dark:text-rose-400">0</p>
+                <p class="text-[10px] uppercase font-bold text-slate-500">Salah / Parsial</p>
+              </div>
+              <div class="rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 text-center">
+                <p id="statSkip" class="font-display text-2xl font-extrabold text-slate-600 dark:text-slate-300">0</p>
+                <p class="text-[10px] uppercase font-bold text-slate-500">Kosong</p>
+              </div>
+              <div class="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 text-center">
+                <p id="statStreak" class="font-display text-2xl font-extrabold text-amber-600 dark:text-amber-400">0</p>
+                <p class="text-[10px] uppercase font-bold text-slate-500">Streak Maks</p>
+              </div>
+            </div>
+
+            <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-4">
+              <h3 class="font-display font-bold text-sm flex items-center gap-2 mb-3">
+                <i class="fa-solid fa-chart-simple text-brand-500"></i> Analisis Penguasaan per Topik
+              </h3>
+              <div id="topicAnalysis" class="space-y-2 max-h-56 overflow-y-auto pr-1"></div>
+            </div>
+
+            <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-4">
+              <h3 class="font-display font-bold text-sm flex items-center gap-2 mb-2.5">
+                <i class="fa-solid fa-brain text-medi-500"></i> Analitik Metakognitif
+              </h3>
+              <div id="confidenceAnalysis"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="px-5 sm:px-8 pb-7 flex flex-wrap gap-2.5 justify-center">
+          <button id="retryAllBtn" type="button" class="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm shadow transition flex items-center gap-2">
+            <i class="fa-solid fa-rotate-right"></i> Ulangi Semua
+          </button>
+          <button id="retryWrongBtn" type="button" class="px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-semibold text-sm shadow transition flex items-center gap-2">
+            <i class="fa-solid fa-bullseye"></i> Ulangi Soal Salah
+          </button>
+          <button id="exportWrongBtn" type="button" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold text-sm shadow transition flex items-center gap-2">
+            <i class="fa-solid fa-clipboard-list"></i> Ekspor Soal Salah
+          </button>
+          <button id="downloadPdfBtn" type="button" class="px-5 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white font-semibold text-sm shadow transition flex items-center gap-2">
+            <i class="fa-solid fa-file-pdf"></i> Cetak / Simpan PDF
+          </button>
+          <button id="backToCoverBtn" type="button" class="px-5 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-700 dark:text-slate-200 font-semibold text-sm transition flex items-center gap-2">
+            <i class="fa-solid fa-house"></i> Menu Utama
+          </button>
+        </div>
+      </div>
+
+      <!-- Review Pembahasan Lengkap -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
+        <h3 class="font-display font-bold text-base flex items-center gap-2 mb-4">
+          <i class="fa-solid fa-book-open text-brand-500"></i> Pembahasan, Mnemonic & Buzzword Lengkap
+        </h3>
+        <div id="resultReviewList" class="space-y-3"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ====================================================================== -->
+  <!-- MODAL: PENGADUAN SOAL (GAMBAR HILANG, JAWABAN SALAH, TYPO, DLL.)        -->
+  <!-- ====================================================================== -->
+  <div id="reportModal" class="hidden fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-3">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden animate-pop">
+      <div class="px-5 py-4 bg-rose-600 text-white flex items-center justify-between">
+        <h3 class="font-display font-bold text-base flex items-center gap-2">
+          <i class="fa-solid fa-triangle-exclamation"></i> Pengaduan Masalah Soal
+        </h3>
+        <button id="closeReportBtn" type="button" class="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-3.5">
+        <input type="hidden" id="reportQuestionId" />
+        <div class="rounded-xl bg-slate-100 dark:bg-slate-800 p-3 text-xs text-slate-600 dark:text-slate-300">
+          <p id="reportQuestionPreview" class="line-clamp-2 font-medium"></p>
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-500 uppercase tracking-wider">Kategori Kendala</label>
+          <select id="reportType" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm px-3 py-2.5">
+            <option value="Gambar Tidak Muncul">Gambar Preparat / Soal Tidak Muncul</option>
+            <option value="Kunci Jawaban Salah">Kunci Jawaban Salah</option>
+            <option value="Sinonim Praktikum Kurang">Variasi / Sinonim Jawaban Praktikum Kurang</option>
+            <option value="Pembahasan Kurang Tepat">Pembahasan / Mnemonic Kurang Tepat</option>
+            <option value="Typo / Salah Ketik">Typo / Salah Ketik Soal</option>
+            <option value="Lainnya">Lainnya</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-500 uppercase tracking-wider">Nama Pelapor (Opsional)</label>
+          <input type="text" id="reportName" placeholder="Nama / Inisial"
+                 class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm px-3 py-2" />
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-500 uppercase tracking-wider">Detail Masalah</label>
+          <textarea id="reportDesc" rows="3" placeholder="Jelaskan kendala yang ditemukan agar Admin bisa segera memperbaikinya..."
+                    class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm px-3 py-2"></textarea>
+        </div>
+        <button id="submitReportBtn" type="button"
+                class="w-full bg-rose-600 hover:bg-rose-700 text-white font-display font-bold text-sm py-3 rounded-xl shadow transition flex items-center justify-center gap-2">
+          <i class="fa-solid fa-paper-plane"></i> Kirim Laporan
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CHEAT SHEET -->
+  <div id="cheatModal" class="hidden fixed inset-0 z-[85] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-3">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-3xl max-h-[86vh] overflow-hidden flex flex-col">
+      <div class="px-5 py-4 bg-gradient-to-r from-amber-500 to-orange-500 text-white flex items-center justify-between">
+        <h3 id="cheatTitle" class="font-display font-bold text-base flex items-center gap-2"><i class="fa-solid fa-bolt"></i> Cheat Sheet</h3>
+        <button id="closeCheatBtn" type="button" class="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="cheatContent" class="p-5 overflow-y-auto space-y-3 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: ZOOM GAMBAR -->
+  <div id="zoomModal" class="hidden fixed inset-0 z-[95] bg-black/90 items-center justify-center p-4" onclick="this.classList.add('hidden'); this.classList.remove('flex');">
+    <button id="closeZoomBtn" type="button" class="fixed top-4 right-4 w-10 h-10 rounded-full bg-white/20 text-white flex items-center justify-center text-lg">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
+    <img id="zoomImageTarget" src="" alt="Zoom Preparat" class="max-w-full max-h-[92vh] object-contain rounded-xl shadow-2xl" />
+  </div>
+
+  <!-- MODAL: KONFIRMASI -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-3">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-sm p-6 text-center">
+      <div class="w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-500 flex items-center justify-center text-xl mx-auto mb-3">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+      </div>
+      <h3 id="confirmTitle" class="font-display font-bold text-lg">Konfirmasi</h3>
+      <p id="confirmMsg" class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5"></p>
+      <div class="mt-5 flex gap-2.5">
+        <button id="confirmNo" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-700 font-semibold text-xs sm:text-sm">Batal</button>
+        <button id="confirmYes" type="button" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs sm:text-sm">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Entry Point ES Module -->
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

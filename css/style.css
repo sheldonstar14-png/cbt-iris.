@@ -1,0 +1,171 @@
+/* ============================================================================
+   CBT IRIS — CUSTOM STYLESHEET, ANIMATIONS & PRINT PDF LAYOUT
+   ============================================================================ */
+
+:root {
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Poppins', system-ui, -apple-system, sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+.font-display,
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+}
+
+/* Efek Glassmorphism pada Sticky Header */
+.glass {
+  background-color: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.dark .glass {
+  background-color: rgba(15, 23, 42, 0.85);
+}
+
+/* Custom Scrollbar Rapi */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.7);
+}
+
+/* Animasi Masuk Halaman & Panel */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes popScale {
+  0% {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.28s ease-out forwards;
+}
+
+.animate-slideUp {
+  animation: slideUp 0.32s ease-out forwards;
+}
+
+.animate-pop {
+  animation: popScale 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Ring Progress pada Halaman Hasil */
+.ring-anim {
+  transition: stroke-dashoffset 1s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Tooltip Ringan Berbasis Attribute data-tt */
+.tt {
+  position: relative;
+}
+
+.tt::after {
+  content: attr(data-tt);
+  position: absolute;
+  bottom: -2.1rem;
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 60;
+}
+
+.tt:hover::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Efek Hover Tombol Opsi */
+.opt-btn:active:not(:disabled),
+.cbt-opt-btn:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+/* Pengaturan Cetak / Download PDF Hasil Latihan */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  #appHeader,
+  #pageCover,
+  #pageQuiz,
+  #toastBox,
+  #energyPop,
+  button,
+  a[href="admin.html"] {
+    display: none !important;
+  }
+
+  #pageResult {
+    display: block !important;
+  }
+
+  details {
+    break-inside: avoid;
+    border: 1px solid #cbd5e1 !important;
+    margin-bottom: 10px;
+  }
+
+  details[open] summary {
+    border-bottom: 1px solid #e2e8f0;
+  }
+}
