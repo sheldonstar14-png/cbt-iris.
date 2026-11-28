@@ -27,7 +27,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDummyReplaceWithYourExistingApiKeyIfNeeded",
+  apiKey: "AIzaSyDummyReplaceWithYourExistingApiKeyIfNeeded", // <-- GANTI dengan API key asli project Anda
   authDomain: "cbt-iris.firebaseapp.com",
   projectId: "cbt-iris",
   storageBucket: "cbt-iris.firebasestorage.app",
@@ -60,67 +60,103 @@ const sdk = {
 
 window.IrisFirebase = { app, auth, db, sdk };
 
+/* Firestore menolak nilai `undefined`. Helper ini membuangnya dengan aman. */
+const clean = obj => JSON.parse(JSON.stringify(obj ?? {}));
+
+const BATCH_CHUNK = 400; // batas Firestore 500 operasi/batch
+
 window.IrisDB = {
   /* ---------------- MODULES ---------------- */
   async fetchModules() {
-    const q = sdk.query(sdk.collection(db, "modules"), sdk.orderBy("title", "asc"));
-    const snap = await sdk.getDocs(q);
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const snap = await sdk.getDocs(sdk.collection(db, "modules"));
+    const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "id"));
+    return list;
   },
 
   async saveModule(mod) {
+    if (!mod || !mod.id) throw new Error("ID modul wajib diisi.");
     const modRef = sdk.doc(db, "modules", mod.id);
-    await sdk.setDoc(
-      modRef,
-      {
-        title: mod.title,
-        type: mod.type || "cbt",
-        description: mod.description || "",
-        questionCount: mod.questionCount || 0,
-        createdAt: sdk.serverTimestamp(),
-        updatedAt: sdk.serverTimestamp()
-      },
-      { merge: true }
-    );
+    const existing = await sdk.getDoc(modRef);
+
+    const data = {
+      title: mod.title || mod.id,
+      type: mod.type === "praktikum" ? "praktikum" : "cbt",
+      description: mod.description || "",
+      updatedAt: sdk.serverTimestamp()
+    };
+    if (!existing.exists()) {
+      data.createdAt = sdk.serverTimestamp();
+      data.questionCount = typeof mod.questionCount === "number" ? mod.questionCount : 0;
+    } else if (typeof mod.questionCount === "number") {
+      data.questionCount = mod.questionCount;
+    }
+    await sdk.setDoc(modRef, data, { merge: true });
+  },
+
+  async updateModule(moduleId, updates) {
+    const modRef = sdk.doc(db, "modules", moduleId);
+    await sdk.updateDoc(modRef, { ...clean(updates), updatedAt: sdk.serverTimestamp() });
+  },
+
+  async deleteModule(moduleId) {
+    const colRef = sdk.collection(db, "modules", moduleId, "questions");
+    const snap = await sdk.getDocs(colRef);
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += BATCH_CHUNK) {
+      const batch = sdk.writeBatch(db);
+      docs.slice(i, i + BATCH_CHUNK).forEach(d => batch.delete(d.ref));
+      await batch.commit();
+    }
+    await sdk.deleteDoc(sdk.doc(db, "modules", moduleId));
   },
 
   /* ---------------- QUESTIONS ---------------- */
   async fetchQuestionsByModule(moduleId) {
     const colRef = sdk.collection(db, "modules", moduleId, "questions");
     const snap = await sdk.getDocs(colRef);
-    const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    // id dokumen SELALU menang atas field "id" di dalam data soal
+    const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
     list.sort((a, b) => (a.orderIndex ?? 99999) - (b.orderIndex ?? 99999));
     return list;
   },
 
   async saveQuestionsBatch(moduleId, questionsArray) {
-    const existingSnap = await sdk.getDocs(sdk.collection(db, "modules", moduleId, "questions"));
-    let startIdx = existingSnap.size;
+    const arr = Array.isArray(questionsArray) ? questionsArray : [];
+    if (arr.length === 0) return;
 
-    const batch = sdk.writeBatch(db);
-    questionsArray.forEach((q, idx) => {
-      const qRef = sdk.doc(sdk.collection(db, "modules", moduleId, "questions"));
-      batch.set(qRef, {
-        ...q,
-        orderIndex: startIdx + idx,
-        createdAt: sdk.serverTimestamp(),
-        updatedAt: sdk.serverTimestamp()
+    const colRef = sdk.collection(db, "modules", moduleId, "questions");
+    const existingSnap = await sdk.getDocs(colRef);
+    const startIdx = existingSnap.size;
+
+    for (let i = 0; i < arr.length; i += BATCH_CHUNK) {
+      const batch = sdk.writeBatch(db);
+      arr.slice(i, i + BATCH_CHUNK).forEach((q, j) => {
+        const qRef = sdk.doc(colRef);
+        const { id: _ignored, ...payload } = clean(q);
+        batch.set(qRef, {
+          ...payload,
+          orderIndex: startIdx + i + j,
+          createdAt: sdk.serverTimestamp(),
+          updatedAt: sdk.serverTimestamp()
+        });
       });
-    });
+      await batch.commit();
+    }
 
-    const modRef = sdk.doc(db, "modules", moduleId);
-    batch.update(modRef, {
-      questionCount: startIdx + questionsArray.length,
-      updatedAt: sdk.serverTimestamp()
-    });
-
-    await batch.commit();
+    // set+merge (bukan update) agar tidak error bila dokumen modul belum ada
+    await sdk.setDoc(
+      sdk.doc(db, "modules", moduleId),
+      { questionCount: startIdx + arr.length, updatedAt: sdk.serverTimestamp() },
+      { merge: true }
+    );
   },
 
   async updateQuestion(moduleId, questionId, updates) {
     const qRef = sdk.doc(db, "modules", moduleId, "questions", questionId);
+    const { id: _ignored, ...payload } = clean(updates);
     await sdk.updateDoc(qRef, {
-      ...updates,
+      ...payload,
       updatedAt: sdk.serverTimestamp()
     });
   },
@@ -130,11 +166,11 @@ window.IrisDB = {
     await sdk.deleteDoc(qRef);
 
     const qSnap = await sdk.getDocs(sdk.collection(db, "modules", moduleId, "questions"));
-    const modRef = sdk.doc(db, "modules", moduleId);
-    await sdk.updateDoc(modRef, {
-      questionCount: qSnap.size,
-      updatedAt: sdk.serverTimestamp()
-    }).catch(() => {});
+    await sdk.setDoc(
+      sdk.doc(db, "modules", moduleId),
+      { questionCount: qSnap.size, updatedAt: sdk.serverTimestamp() },
+      { merge: true }
+    ).catch(() => {});
   },
 
   /* ---------------- IMAGE UPLOAD (CLOUDINARY) ---------------- */
@@ -162,13 +198,14 @@ window.IrisDB = {
   /* ---------------- USER SESSIONS ---------------- */
   async saveUserSession(uid, sessionId, payload) {
     const sessRef = sdk.doc(db, "users", uid, "sessions", sessionId);
-    await sdk.setDoc(sessRef, payload, { merge: true });
+    // tanpa merge: sesi cloud selalu persis sama dengan sesi terbaru di aplikasi
+    await sdk.setDoc(sessRef, clean(payload));
   },
 
   async fetchUserSessions(uid) {
     const colRef = sdk.collection(db, "users", uid, "sessions");
     const snap = await sdk.getDocs(colRef);
-    return snap.docs.map(d => ({ sessionId: d.id, ...d.data() }));
+    return snap.docs.map(d => ({ ...d.data(), sessionId: d.id }));
   },
 
   async deleteUserSession(uid, sessionId) {
@@ -179,7 +216,7 @@ window.IrisDB = {
   /* ---------------- QUESTION REPORTS ---------------- */
   async submitQuestionReport(reportPayload) {
     await sdk.addDoc(sdk.collection(db, "question_reports"), {
-      ...reportPayload,
+      ...clean(reportPayload),
       status: "open",
       createdAt: sdk.serverTimestamp()
     });
@@ -188,7 +225,7 @@ window.IrisDB = {
   async fetchQuestionReports() {
     const q = sdk.query(sdk.collection(db, "question_reports"), sdk.orderBy("createdAt", "desc"));
     const snap = await sdk.getDocs(q);
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    return snap.docs.map(d => ({ ...d.data(), id: d.id }));
   },
 
   async resolveQuestionReport(reportId) {
