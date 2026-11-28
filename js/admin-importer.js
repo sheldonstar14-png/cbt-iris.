@@ -1,6 +1,6 @@
 /* =========================================================
    CBT IRIS — ADMIN IMPORTER & QUESTION MANAGER (js/admin-importer.js)
-   PDF/JSON/Bulk Parser, Image Upload & CRUD
+   100% Matched to admin.html IDs + Auto-WebP + PDF Diktat Parser
    ========================================================= */
 
 import "./firebase-config.js";
@@ -56,7 +56,7 @@ function slugifyId(str = "") {
 }
 
 /* =========================================================
-   1. MODULES DROPDOWN & CREATE MODULE
+   1. MODULES DROPDOWN & CREATE MODULE (#createModuleForm)
    ========================================================= */
 async function refreshModulesDropdown() {
   try {
@@ -88,23 +88,24 @@ async function refreshModulesDropdown() {
 }
 
 function initModuleCreator() {
-  const createBtn =
-    $("createModuleBtn") ||
-    Array.from(document.querySelectorAll("button")).find(b => /simpan modul|buat modul/i.test(b.textContent || ""));
+  const form = $("createModuleForm");
+  if (!form) return;
 
-  createBtn?.addEventListener("click", async () => {
-    const title = ($("newModTitle") || $("modTitleInput"))?.value.trim();
-    const type = ($("newModType") || $("modTypeSelect"))?.value || "cbt";
-    const description = ($("newModDesc") || $("modDescInput"))?.value.trim() || "";
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const title = $("newModTitle")?.value.trim();
+    const description = $("newModSubtitle")?.value.trim() || "";
+    const type = $("newModEngine")?.value || "cbt";
 
     if (!title) {
-      showAdminToast("Judul modul tidak boleh kosong!", "warn");
+      showAdminToast("Nama modul tidak boleh kosong!", "warn");
       return;
     }
 
-    createBtn.disabled = true;
-    const origHTML = createBtn.innerHTML;
-    createBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...`;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const origHTML = submitBtn.innerHTML;
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan...`;
 
     try {
       const id = `${slugifyId(title)}_${Date.now().toString(36)}`;
@@ -116,11 +117,7 @@ function initModuleCreator() {
         questionCount: 0
       });
 
-      if ($("newModTitle")) $("newModTitle").value = "";
-      if ($("modTitleInput")) $("modTitleInput").value = "";
-      if ($("newModDesc")) $("newModDesc").value = "";
-      if ($("modDescInput")) $("modDescInput").value = "";
-
+      form.reset();
       await refreshModulesDropdown();
 
       if ($("targetModuleSelect")) $("targetModuleSelect").value = id;
@@ -134,16 +131,136 @@ function initModuleCreator() {
       console.error(err);
       showAdminToast("Gagal membuat modul: " + err.message, "error");
     } finally {
-      createBtn.disabled = false;
-      createBtn.innerHTML = origHTML;
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = origHTML;
     }
   });
 }
 
 /* =========================================================
-   2. BULK QUESTION PARSER (JSON / JS ARRAY / DIKTAT PDF / TXT)
+   2. BULK IMAGE UPLOADER + AUTO-WEBP (#bulkImageInput)
    ========================================================= */
-function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic = "Umum") {
+async function convertFileToWebPBlob(file, quality = 0.84) {
+  return new Promise(resolve => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const maxDim = 1600;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(
+        blob => resolve(blob || file),
+        "image/webp",
+        quality
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+    img.src = url;
+  });
+}
+
+function initPhotoUploader() {
+  const uploadBtn = $("uploadImagesBtn");
+  const fileInput = $("bulkImageInput");
+  const listBox = $("uploadedImagesList");
+  if (!uploadBtn || !fileInput) return;
+
+  uploadBtn.addEventListener("click", async () => {
+    const files = Array.from(fileInput.files || []);
+    if (files.length === 0) {
+      showAdminToast("Pilih minimal satu file foto terlebih dahulu!", "warn");
+      return;
+    }
+
+    uploadBtn.disabled = true;
+    const origHTML = uploadBtn.innerHTML;
+    uploadBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengompres & Upload (${files.length})...`;
+
+    const uploadedItems = [];
+    try {
+      for (const file of files) {
+        const webpBlob = await convertFileToWebPBlob(file, 0.84);
+        const baseName = file.name.replace(/\.[^.]+$/, "").replace(/\s+/g, "_");
+        const cleanName = `${Date.now()}_${baseName}.webp`;
+        const url = await window.IrisDB.uploadPreparatImage(webpBlob, cleanName, "preparat");
+        uploadedItems.push({ name: `${baseName}.webp`, url });
+      }
+
+      if (listBox) {
+        listBox.innerHTML = uploadedItems.map(item => `
+          <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <img src="${escapeHTML(item.url)}" alt="${escapeHTML(item.name)}" class="w-9 h-9 rounded-lg object-cover shrink-0 border" />
+              <div class="min-w-0">
+                <p class="font-bold truncate text-[11px]">${escapeHTML(item.name)}</p>
+                <p class="text-[10px] text-brand-600 dark:text-brand-400 truncate">${escapeHTML(item.url)}</p>
+              </div>
+            </div>
+            <button type="button" data-copy-url="${escapeHTML(item.url)}"
+                    class="copyUrlBtn px-2.5 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-[11px] font-semibold shrink-0">
+              Salin
+            </button>
+          </div>
+        `).join("");
+
+        listBox.querySelectorAll(".copyUrlBtn").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            await navigator.clipboard.writeText(btn.dataset.copyUrl);
+            showAdminToast("URL gambar .webp disalin!", "success");
+          });
+        });
+      }
+
+      fileInput.value = "";
+      showAdminToast(`${uploadedItems.length} foto berhasil dikompres & diunggah!`, "success");
+    } catch (err) {
+      console.error(err);
+      showAdminToast("Gagal mengunggah foto: " + err.message, "error");
+    } finally {
+      uploadBtn.disabled = false;
+      uploadBtn.innerHTML = origHTML;
+    }
+  });
+}
+
+/* =========================================================
+   3. PARSER (JSON / JS ARRAY / DIKTAT PDF / PRAKTIKUM)
+   ========================================================= */
+function buildDefaultPrakSlots(preset = "3col", rawAnswer = "") {
+  const parts = String(rawAnswer || "").split("|").map(x => x.trim());
+  if (preset === "1col") {
+    return [
+      {
+        label: "Identifikasi Preparat / Struktur",
+        acceptedAnswers: parts[0] ? parts[0].split("/").map(s => s.trim()).filter(Boolean) : []
+      }
+    ];
+  }
+  const labels = ["Spesies", "Stadium", "Karakteristik"];
+  return labels.map((lbl, idx) => ({
+    label: lbl,
+    acceptedAnswers: parts[idx] ? parts[idx].split("/").map(s => s.trim()).filter(Boolean) : []
+  }));
+}
+
+function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic = "Umum", prakPreset = "3col") {
   if (!raw || typeof raw !== "object") return null;
 
   const questionText = String(raw.question || raw.vignette || raw.pertanyaan || raw.soal || "").trim();
@@ -151,7 +268,7 @@ function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic = "Umum
   const imageUrl = String(raw.imageUrl || raw.image || raw.gambar || "").trim();
   const explanation = String(raw.explanation || raw.pembahasan || "").trim();
   const mnemonic = String(raw.mnemonic || "").trim();
-  const buzzword = String(raw.buzzword || "").trim();
+  const buzzword = String(raw.buzzword || (Array.isArray(raw.buzzwords) ? raw.buzzwords.join(", ") : "") || "").trim();
   const hint = String(raw.hint || raw.petunjuk || "").trim();
 
   const isPrak =
@@ -160,20 +277,19 @@ function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic = "Umum
     Array.isArray(raw.slots) ||
     fallbackType === "praktikum";
 
-  if (isPrak && (Array.isArray(raw.praktikumSlots) || Array.isArray(raw.slots) || !raw.options)) {
+  if (isPrak) {
+    let praktikumSlots = [];
     const rawSlots = raw.praktikumSlots || raw.slots || [];
-    const praktikumSlots = rawSlots.map((s, idx) => ({
-      label: String(s.label || `Isian ${idx + 1}`).trim(),
-      acceptedAnswers: Array.isArray(s.acceptedAnswers)
-        ? s.acceptedAnswers.map(x => String(x).trim()).filter(Boolean)
-        : String(s.acceptedAnswers || s.answer || "").split("|").map(x => x.trim()).filter(Boolean)
-    })).filter(s => s.acceptedAnswers.length > 0);
-
-    if (praktikumSlots.length === 0 && raw.answer) {
-      praktikumSlots.push({
-        label: "Identifikasi Preparat",
-        acceptedAnswers: String(raw.answer).split("|").map(x => x.trim()).filter(Boolean)
-      });
+    if (Array.isArray(rawSlots) && rawSlots.length > 0) {
+      praktikumSlots = rawSlots.map((s, idx) => ({
+        label: String(s.label || `Isian ${idx + 1}`).trim(),
+        acceptedAnswers: Array.isArray(s.acceptedAnswers)
+          ? s.acceptedAnswers.map(x => String(x).trim()).filter(Boolean)
+          : String(s.acceptedAnswers || s.answer || "").split(/[/|]+/).map(x => x.trim()).filter(Boolean)
+      })).filter(s => s.acceptedAnswers.length > 0);
+    } else if (raw.answer || raw.kunci) {
+      praktikumSlots = buildDefaultPrakSlots(prakPreset, raw.answer || raw.kunci)
+        .filter(s => s.acceptedAnswers.length > 0);
     }
 
     if (!questionText && !imageUrl) return null;
@@ -235,7 +351,7 @@ function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic = "Umum
   };
 }
 
-function parseRawTextToQuestions(rawText, fallbackType = "cbt", defaultTopic = "Umum") {
+function parseRawTextToQuestions(rawText, fallbackType = "cbt", defaultTopic = "Umum", prakPreset = "3col") {
   const trimmed = String(rawText || "").trim();
   if (!trimmed) return [];
 
@@ -243,12 +359,12 @@ function parseRawTextToQuestions(rawText, fallbackType = "cbt", defaultTopic = "
   try {
     const parsed = JSON.parse(trimmed);
     const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed.questions) ? parsed.questions : [parsed];
-    return arr.map(item => normalizeQuestionObject(item, fallbackType, defaultTopic)).filter(Boolean);
+    return arr.map(item => normalizeQuestionObject(item, fallbackType, defaultTopic, prakPreset)).filter(Boolean);
   } catch {
     // Lanjut ke JS Array
   }
 
-  // 2. Ekstraksi potongan JS Array `[ { ... } ]`
+  // 2. Potongan JS Array `[ { ... } ]`
   const firstBracket = trimmed.indexOf("[");
   const lastBracket = trimmed.lastIndexOf("]");
   if (firstBracket !== -1 && lastBracket > firstBracket) {
@@ -257,14 +373,14 @@ function parseRawTextToQuestions(rawText, fallbackType = "cbt", defaultTopic = "
       const fn = new Function(`"use strict"; return (${slice});`);
       const evaluated = fn();
       if (Array.isArray(evaluated)) {
-        return evaluated.map(item => normalizeQuestionObject(item, fallbackType, defaultTopic)).filter(Boolean);
+        return evaluated.map(item => normalizeQuestionObject(item, fallbackType, defaultTopic, prakPreset)).filter(Boolean);
       }
     } catch {
-      // Lanjut ke parser blok teks / diktat
+      // Lanjut ke parser blok teks / diktat PDF
     }
   }
 
-  // 3. Parser Blok Soal Bernomor (A-E + Kunci + Pembahasan)
+  // 3. Parser Blok Soal Bernomor (A–E + Jawaban yang Benar + Penjelasan Mendetail)
   const blocks = trimmed
     .split(/\n\s*(?=(?:\d+[\.\)]\s+|SOAL\s*\d+|#))/i)
     .map(b => b.trim())
@@ -339,17 +455,17 @@ function parseRawTextToQuestions(rawText, fallbackType = "cbt", defaultTopic = "
   return results;
 }
 
-function renderParsedPreview() {
-  const box = $("previewListBox");
-  const countBadge =
-    $("previewCountBadge") ||
-    Array.from(document.querySelectorAll("span, div")).find(el => /soal siap publish|soal siap simpan/i.test(el.textContent || ""));
+function renderDraftPreview() {
+  const box = $("draftPreviewContainer");
+  const badge = $("draftCountBadge");
+  const publishBtn = $("publishBatchBtn");
+
+  if (badge) badge.textContent = `${parsedQueue.length} soal siap publish`;
+  if (publishBtn) publishBtn.disabled = parsedQueue.length === 0;
   if (!box) return;
 
-  if (countBadge) countBadge.textContent = `${parsedQueue.length} soal siap publish`;
-
   if (parsedQueue.length === 0) {
-    box.innerHTML = `<p class="text-xs text-slate-400 italic text-center py-6">Belum ada draf soal.</p>`;
+    box.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Belum ada draf soal.</p>`;
     return;
   }
 
@@ -365,271 +481,167 @@ function renderParsedPreview() {
           <span class="text-[11px] font-bold text-brand-600 dark:text-brand-400">
             #${idx + 1} • ${escapeHTML(q.topic)} (${isPrak ? "Praktikum" : "CBT"})
           </span>
-          <button type="button" data-remove-idx="${idx}" class="removePreviewBtn text-rose-500 hover:text-rose-700 text-xs font-semibold">
+          <button type="button" data-remove-idx="${idx}" class="removeDraftBtn text-rose-500 hover:text-rose-700 text-xs font-semibold">
             <i class="fa-solid fa-trash-can"></i> Hapus
           </button>
         </div>
         <p class="text-xs font-medium text-slate-800 dark:text-slate-100">${escapeHTML(q.question || "(Soal Bergambar)")}</p>
-        ${q.imageUrl ? `<p class="text-[11px] text-medi-600 dark:text-medi-400 truncate"><i class="fa-solid fa-image mr-1"></i> ${escapeHTML(q.imageUrl)}</p>` : ""}
+        ${q.imageUrl ? `<p class="text-[11px] text-teal-600 dark:text-teal-400 truncate"><i class="fa-solid fa-image mr-1"></i> ${escapeHTML(q.imageUrl)}</p>` : ""}
         <p class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Kunci: ${escapeHTML(keyInfo)}</p>
       </div>
     `;
   }).join("");
 
-  box.querySelectorAll(".removePreviewBtn").forEach(btn => {
+  box.querySelectorAll(".removeDraftBtn").forEach(btn => {
     btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.removeIdx);
-      parsedQueue.splice(idx, 1);
-      renderParsedPreview();
+      parsedQueue.splice(Number(btn.dataset.removeIdx), 1);
+      renderDraftPreview();
     });
   });
 }
 
 function initBulkImporter() {
-  const allFileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
-  let pdfInput =
-    $("bulkFileInput") ||
-    $("pdfFileInput") ||
-    $("docFileInput") ||
-    allFileInputs.find(el => el.id !== "preparatPhotoFiles" && !el.multiple);
-
-  const pdfTriggerBtn =
-    $("selectPdfBtn") ||
-    Array.from(document.querySelectorAll("button, label")).find(el =>
-      /pilih file pdf/i.test(el.textContent || "")
-    );
-
-  if (!pdfInput) {
-    pdfInput = document.createElement("input");
-    pdfInput.type = "file";
-    pdfInput.accept = ".pdf,.json,.txt,.csv,.docx";
-    pdfInput.className = "hidden";
-    document.body.appendChild(pdfInput);
-  }
-
-  if (pdfTriggerBtn) {
-    if (pdfTriggerBtn.tagName === "BUTTON") {
-      pdfTriggerBtn.type = "button";
-      pdfTriggerBtn.addEventListener("click", e => {
-        e.preventDefault();
-        pdfInput.click();
-      });
-    } else if (pdfTriggerBtn.tagName === "LABEL" && !pdfTriggerBtn.htmlFor) {
-      pdfTriggerBtn.addEventListener("click", e => {
-        e.preventDefault();
-        pdfInput.click();
-      });
-    }
-  }
-
-  const targetTextarea =
-    $("bulkTextInput") ||
-    $("rawTextInput") ||
-    document.querySelector("textarea");
-
-  pdfInput.addEventListener("change", async e => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const ext = file.name.split(".").pop().toLowerCase();
-    try {
-      showAdminToast(`Membaca file "${file.name}"...`, "info");
-
-      if (ext === "pdf") {
-        const pdfLib = window.pdfjsLib || window["pdfjs-dist/build/pdf"];
-        if (!pdfLib) {
-          throw new Error("Library PDF.js belum termuat di admin.html.");
-        }
-        pdfLib.GlobalWorkerOptions.workerSrc =
-          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-
-        const buf = await file.arrayBuffer();
-        const pdf = await pdfLib.getDocument({ data: new Uint8Array(buf) }).promise;
-
-        let fullText = "";
-        for (let p = 1; p <= pdf.numPages; p++) {
-          const page = await pdf.getPage(p);
-          const content = await page.getTextContent();
-          let lastY = null;
-          let pageLines = [];
-          let currentLine = "";
-
-          for (const item of content.items) {
-            const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
-            if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
-              pageLines.push(currentLine.trim());
-              currentLine = item.str || "";
-            } else {
-              currentLine += (currentLine && item.str ? " " : "") + (item.str || "");
-            }
-            if (y !== null) lastY = y;
-          }
-          if (currentLine.trim()) pageLines.push(currentLine.trim());
-          fullText += pageLines.join("\n") + "\n\n";
-        }
-
-        if (!fullText.trim()) {
-          throw new Error("PDF kosong atau berupa hasil scan gambar.");
-        }
-        if (targetTextarea) targetTextarea.value = fullText.trim();
-      } else if (ext === "docx" && window.mammoth) {
-        const buf = await file.arrayBuffer();
-        const res = await window.mammoth.extractRawText({ arrayBuffer: buf });
-        if (targetTextarea) targetTextarea.value = res.value || "";
-      } else {
-        const text = await file.text();
-        if (targetTextarea) targetTextarea.value = text;
-      }
-
-      e.target.value = "";
-      showAdminToast(`File "${file.name}" berhasil dibaca ke kotak teks!`, "success");
-    } catch (err) {
-      console.error("Gagal membaca file:", err);
-      showAdminToast("Gagal membaca file: " + (err.message || err), "error");
+  const engineSel = $("importEngineType");
+  const presetWrap = $("prakPresetWrap");
+  engineSel?.addEventListener("change", () => {
+    if (presetWrap) {
+      presetWrap.classList.toggle("hidden", engineSel.value !== "praktikum");
     }
   });
 
-  const parseBtn =
-    $("parseBulkBtn") ||
-    Array.from(document.querySelectorAll("button")).find(b => /parse/i.test(b.textContent || ""));
-  parseBtn?.addEventListener("click", () => {
-    const raw = targetTextarea?.value || "";
-    const targetModId = $("targetModuleSelect")?.value || $("manageModuleSelect")?.value;
-    const modObj = cachedModules.find(m => m.id === targetModId);
-    const defaultTopic = ($("defaultTopicInput") || $("topicDefaultInput"))?.value.trim() || "Umum";
-    const formatVal = ($("formatTypeSelect") || $("importFormatSelect"))?.value || "";
-    const fallbackType = /praktikum/i.test(formatVal) ? "praktikum" : modObj?.type || "cbt";
+  // Upload PDF (#pdfUploadInput)
+  const pdfInput = $("pdfUploadInput");
+  const pdfStatus = $("pdfExtractStatus");
+  const rawTextarea = $("rawImportTextarea");
 
-    const items = parseRawTextToQuestions(raw, fallbackType, defaultTopic);
+  pdfInput?.addEventListener("change", async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      if (pdfStatus) {
+        pdfStatus.textContent = `Sedang mengekstrak teks dari "${file.name}"...`;
+      }
+      showAdminToast(`Membaca PDF "${file.name}"...`, "info");
+
+      const pdfLib = window.pdfjsLib;
+      if (!pdfLib) {
+        throw new Error("Library PDF.js belum termuat.");
+      }
+      pdfLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+      const buf = await file.arrayBuffer();
+      const pdf = await pdfLib.getDocument({ data: new Uint8Array(buf) }).promise;
+
+      let fullText = "";
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        let lastY = null;
+        let pageLines = [];
+        let currentLine = "";
+
+        for (const item of content.items) {
+          const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : null;
+          if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+            pageLines.push(currentLine.trim());
+            currentLine = item.str || "";
+          } else {
+            currentLine += (currentLine && item.str ? " " : "") + (item.str || "");
+          }
+          if (y !== null) lastY = y;
+        }
+        if (currentLine.trim()) pageLines.push(currentLine.trim());
+        fullText += pageLines.join("\n") + "\n\n";
+      }
+
+      if (!fullText.trim()) {
+        throw new Error("PDF tidak berisi teks (kemungkinan hasil scan gambar).");
+      }
+
+      if (rawTextarea) rawTextarea.value = fullText.trim();
+      if (pdfStatus) {
+        pdfStatus.textContent = `Berhasil mengekstrak ${pdf.numPages} halaman dari "${file.name}". Klik "1. Parse & Pratinjau Soal".`;
+      }
+      showAdminToast(`Berhasil membaca "${file.name}" (${pdf.numPages} halaman)!`, "success");
+    } catch (err) {
+      console.error("Error PDF:", err);
+      if (pdfStatus) pdfStatus.textContent = "Gagal membaca PDF: " + err.message;
+      showAdminToast("Gagal membaca PDF: " + err.message, "error");
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  // Tombol 1. Parse & Pratinjau Soal (#parseRawBtn)
+  $("parseRawBtn")?.addEventListener("click", () => {
+    const raw = rawTextarea?.value || "";
+    const defaultTopic = $("defaultTopicInput")?.value.trim() || "Umum";
+    const fallbackType = $("importEngineType")?.value || "cbt";
+    const prakPreset = $("prakFieldPreset")?.value || "3col";
+
+    const items = parseRawTextToQuestions(raw, fallbackType, defaultTopic, prakPreset);
     if (items.length === 0) {
-      showAdminToast("Tidak ada soal valid yang berhasil diparsing. Pastikan format soal memiliki opsi A-E atau JSON valid.", "warn");
+      showAdminToast("Tidak ada soal valid yang berhasil diparsing. Periksa format soal atau JSON.", "warn");
       return;
     }
 
     parsedQueue = items;
-    renderParsedPreview();
-    showAdminToast(`${items.length} soal siap dipublish!`, "success");
+    renderDraftPreview();
+    showAdminToast(`${items.length} soal berhasil diparsing!`, "success");
   });
 
-  const saveBtn =
-    $("saveParsedBatchBtn") ||
-    Array.from(document.querySelectorAll("button")).find(b => /publish/i.test(b.textContent || ""));
-  saveBtn?.addEventListener("click", async () => {
-    const moduleId = $("targetModuleSelect")?.value || $("manageModuleSelect")?.value;
+  // Tombol 2. Publish Semua ke Firestore (#publishBatchBtn)
+  const publishBtn = $("publishBatchBtn");
+  publishBtn?.addEventListener("click", async () => {
+    const moduleId = $("targetModuleSelect")?.value;
     if (!moduleId) {
       showAdminToast("Pilih modul tujuan terlebih dahulu!", "warn");
       return;
     }
     if (parsedQueue.length === 0) {
-      showAdminToast("Daftar pratinjau kosong. Klik Parse terlebih dahulu!", "warn");
+      showAdminToast("Daftar draf soal masih kosong!", "warn");
       return;
     }
 
-    saveBtn.disabled = true;
-    const origHTML = saveBtn.innerHTML;
-    saveBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan ${parsedQueue.length} soal...`;
+    publishBtn.disabled = true;
+    const origHTML = publishBtn.innerHTML;
+    publishBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan ${parsedQueue.length} soal...`;
 
     try {
       await window.IrisDB.saveQuestionsBatch(moduleId, parsedQueue);
-      const count = parsedQueue.length;
+      const savedCount = parsedQueue.length;
       parsedQueue = [];
-      renderParsedPreview();
-      if (targetTextarea) targetTextarea.value = "";
+      renderDraftPreview();
+      if (rawTextarea) rawTextarea.value = "";
+
       await refreshModulesDropdown();
       if ($("manageModuleSelect")?.value === moduleId) {
         await loadSavedQuestionsManager(moduleId);
       }
-      showAdminToast(`${count} soal berhasil dipublish ke Firestore!`, "success");
+
+      showAdminToast(`${savedCount} soal berhasil dipublish ke Firestore!`, "success");
     } catch (err) {
       console.error(err);
-      showAdminToast("Gagal menyimpan soal: " + err.message, "error");
+      showAdminToast("Gagal menyimpan ke Firestore: " + err.message, "error");
     } finally {
-      saveBtn.disabled = false;
-      saveBtn.innerHTML = origHTML;
+      publishBtn.innerHTML = origHTML;
+      publishBtn.disabled = parsedQueue.length === 0;
     }
   });
 }
 
 /* =========================================================
-   3. BULK PHOTO UPLOADER (CLOUDINARY INTEGRATION)
-   ========================================================= */
-function initPhotoUploader() {
-  const uploadBtn =
-    $("uploadPhotosBtn") ||
-    Array.from(document.querySelectorAll("button")).find(b => /upload.*webp|upload foto/i.test(b.textContent || ""));
-
-  uploadBtn?.addEventListener("click", async () => {
-    const photoInput =
-      $("preparatPhotoFiles") ||
-      Array.from(document.querySelectorAll('input[type="file"]')).find(el => el.multiple || /image/i.test(el.accept || ""));
-
-    const files = Array.from(photoInput?.files || []);
-    if (files.length === 0) {
-      showAdminToast("Pilih minimal satu file foto terlebih dahulu!", "warn");
-      return;
-    }
-
-    const resultBox = $("uploadedUrlsBox");
-    uploadBtn.disabled = true;
-    const origHTML = uploadBtn.innerHTML;
-    uploadBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengunggah ${files.length} foto...`;
-
-    const uploadedItems = [];
-    try {
-      for (const file of files) {
-        const cleanName = `${Date.now()}_${file.name.replace(/\s+/g, "_")}`;
-        const url = await window.IrisDB.uploadPreparatImage(file, cleanName, "preparat");
-        uploadedItems.push({ name: file.name, url });
-      }
-
-      if (resultBox) {
-        resultBox.classList.remove("hidden");
-        resultBox.innerHTML = uploadedItems.map(item => `
-          <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <img src="${escapeHTML(item.url)}" alt="${escapeHTML(item.name)}" class="w-10 h-10 rounded-lg object-cover shrink-0 border" />
-              <div class="min-w-0">
-                <p class="font-bold truncate">${escapeHTML(item.name)}</p>
-                <p class="text-[11px] text-brand-600 dark:text-brand-400 truncate">${escapeHTML(item.url)}</p>
-              </div>
-            </div>
-            <button type="button" data-copy-url="${escapeHTML(item.url)}"
-                    class="copyUrlBtn px-2.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold shrink-0">
-              Salin URL
-            </button>
-          </div>
-        `).join("");
-
-        resultBox.querySelectorAll(".copyUrlBtn").forEach(copyBtn => {
-          copyBtn.addEventListener("click", async () => {
-            await navigator.clipboard.writeText(copyBtn.dataset.copyUrl);
-            showAdminToast("URL gambar disalin ke clipboard!", "success");
-          });
-        });
-      }
-
-      showAdminToast(`${uploadedItems.length} foto berhasil diunggah!`, "success");
-    } catch (err) {
-      console.error(err);
-      showAdminToast("Gagal mengunggah foto: " + err.message, "error");
-    } finally {
-      uploadBtn.disabled = false;
-      uploadBtn.innerHTML = origHTML;
-    }
-  });
-}
-
-/* =========================================================
-   4. SAVED QUESTIONS MANAGER (LIST, EDIT + IMAGE UPLOAD, DELETE)
+   4. KELOLA & EDIT SOAL TERSIMPAN (#savedQuestionsList & #quickEditModal)
    ========================================================= */
 async function loadSavedQuestionsManager(moduleId) {
   const listBox = $("savedQuestionsList");
-  const countBadge = Array.from(document.querySelectorAll("span, div")).find(el =>
-    /\d+\s+soal tersimpan/i.test(el.textContent || "")
-  );
+  const countBadge = $("savedQuestionsCount");
   if (!listBox) return;
 
   if (!moduleId) {
+    if (countBadge) countBadge.textContent = "0 soal tersimpan";
     listBox.innerHTML = `<p class="text-xs text-slate-400 italic text-center py-6">Pilih modul untuk melihat daftar soal tersimpan.</p>`;
     return;
   }
@@ -657,7 +669,7 @@ async function loadSavedQuestionsManager(moduleId) {
             <div class="flex items-center gap-2 flex-wrap">
               <span class="px-2 py-0.5 rounded bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 text-[10px] font-bold">#${idx + 1}</span>
               <span class="text-xs font-bold text-slate-600 dark:text-slate-300">${escapeHTML(q.topic || "Umum")}</span>
-              ${q.imageUrl ? `<span class="px-2 py-0.5 rounded bg-medi-100 dark:bg-medi-900/40 text-medi-700 dark:text-medi-300 text-[10px] font-bold"><i class="fa-solid fa-image mr-1"></i>Bergambar</span>` : ""}
+              ${q.imageUrl ? `<span class="px-2 py-0.5 rounded bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300 text-[10px] font-bold"><i class="fa-solid fa-image mr-1"></i>Bergambar</span>` : ""}
             </div>
             <p class="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 line-clamp-2">${escapeHTML(q.question || q.vignette || "(Soal Bergambar)")}</p>
             <p class="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Kunci: ${escapeHTML(keyText)}</p>
@@ -679,7 +691,7 @@ async function loadSavedQuestionsManager(moduleId) {
     listBox.querySelectorAll(".editQuestionBtn").forEach(btn => {
       btn.addEventListener("click", () => {
         const q = currentManagedQuestions.find(item => item.id === btn.dataset.editQid);
-        if (q) openEditQuestionModal(moduleId, q);
+        if (q) openQuickEditModal(q);
       });
     });
 
@@ -703,28 +715,36 @@ async function loadSavedQuestionsManager(moduleId) {
   }
 }
 
-function openEditQuestionModal(moduleId, q) {
-  const modal = $("editQuestionModal");
+function openQuickEditModal(q, reportId = "") {
+  const modal = $("quickEditModal");
   if (!modal) return;
 
-  $("editModuleId").value = moduleId;
-  $("editQuestionId").value = q.id;
-  $("editTopic").value = q.topic || "Umum";
-  $("editQuestionText").value = q.question || q.vignette || "";
-  $("editImageUrl").value = q.imageUrl || "";
-  if ($("editImageFile")) $("editImageFile").value = "";
+  $("editQId").value = q.id;
+  $("editQReportId").value = reportId || "";
+  $("editQTopic").value = q.topic || "Umum";
+  $("editQVignette").value = q.question || q.vignette || "";
+  $("editQImageUrl").value = q.imageUrl || "";
+  if ($("editQNewImageFile")) $("editQNewImageFile").value = "";
 
-  const opts = q.options || {};
-  ["A", "B", "C", "D", "E"].forEach(k => {
-    const el = $(`editOpt${k}`);
-    if (el) el.value = opts[k] || "";
-  });
+  const isPrak = q.engineType === "praktikum";
+  $("editCbtFields")?.classList.toggle("hidden", isPrak);
+  $("editPrakFields")?.classList.toggle("hidden", !isPrak);
 
-  const keys = Array.isArray(q.correctAnswers) ? q.correctAnswers.join(", ") : (q.correctAnswer || "");
-  if ($("editCorrectAnswers")) $("editCorrectAnswers").value = keys;
-  if ($("editExplanation")) $("editExplanation").value = q.explanation || "";
-  if ($("editMnemonic")) $("editMnemonic").value = q.mnemonic || "";
-  if ($("editBuzzword")) $("editBuzzword").value = q.buzzword || "";
+  if (isPrak) {
+    $("editPrakJson").value = JSON.stringify(q.praktikumSlots || [], null, 2);
+  } else {
+    const opts = q.options || {};
+    ["A", "B", "C", "D", "E"].forEach(k => {
+      const el = $(`editOpt${k}`);
+      if (el) el.value = opts[k] || "";
+    });
+    const keys = Array.isArray(q.correctAnswers) ? q.correctAnswers.join(", ") : (q.correctAnswer || "");
+    $("editCbtAnswerKey").value = keys;
+  }
+
+  $("editQExplanation").value = q.explanation || "";
+  $("editQMnemonic").value = q.mnemonic || "";
+  $("editQBuzzwords").value = q.buzzword || "";
 
   modal.classList.remove("hidden");
   modal.classList.add("flex");
@@ -736,57 +756,72 @@ function initQuestionManagerControls() {
   });
 
   $("closeEditModalBtn")?.addEventListener("click", () => {
-    $("editQuestionModal")?.classList.add("hidden");
-    $("editQuestionModal")?.classList.remove("flex");
+    $("quickEditModal")?.classList.add("hidden");
+    $("quickEditModal")?.classList.remove("flex");
   });
 
-  $("saveEditQuestionBtn")?.addEventListener("click", async () => {
-    const moduleId = $("editModuleId")?.value;
-    const questionId = $("editQuestionId")?.value;
+  $("saveEditedQBtn")?.addEventListener("click", async () => {
+    const moduleId = $("manageModuleSelect")?.value;
+    const questionId = $("editQId")?.value;
     if (!moduleId || !questionId) return;
 
-    const btn = $("saveEditQuestionBtn");
+    const btn = $("saveEditedQBtn");
+    const origHTML = btn.innerHTML;
     btn.disabled = true;
-    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...`;
+    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan...`;
 
     try {
-      let imageUrl = $("editImageUrl")?.value.trim() || "";
-      const newFile = $("editImageFile")?.files?.[0];
+      let imageUrl = $("editQImageUrl")?.value.trim() || "";
+      const newFile = $("editQNewImageFile")?.files?.[0];
 
       if (newFile) {
-        showAdminToast("Mengunggah gambar pengganti...", "info");
-        const cleanName = `${Date.now()}_${newFile.name.replace(/\s+/g, "_")}`;
-        imageUrl = await window.IrisDB.uploadPreparatImage(newFile, cleanName, "preparat");
+        showAdminToast("Mengunggah gambar baru...", "info");
+        const webpBlob = await convertFileToWebPBlob(newFile, 0.84);
+        const baseName = newFile.name.replace(/\.[^.]+$/, "").replace(/\s+/g, "_");
+        imageUrl = await window.IrisDB.uploadPreparatImage(webpBlob, `${Date.now()}_${baseName}.webp`, "preparat");
       }
 
-      const options = {};
-      ["A", "B", "C", "D", "E"].forEach(k => {
-        const val = $(`editOpt${k}`)?.value.trim();
-        if (val !== undefined && val !== "") options[k] = val;
-      });
-
-      const correctAnswers = ($("editCorrectAnswers")?.value || "")
-        .split(/[,;\s]+/)
-        .map(k => k.trim().toUpperCase())
-        .filter(Boolean);
+      const existingQ = currentManagedQuestions.find(item => item.id === questionId);
+      const isPrak = existingQ?.engineType === "praktikum";
 
       const updates = {
-        topic: $("editTopic")?.value.trim() || "Umum",
-        question: $("editQuestionText")?.value.trim() || "",
+        topic: $("editQTopic")?.value.trim() || "Umum",
+        question: $("editQVignette")?.value.trim() || "",
         imageUrl,
-        options,
-        correctAnswers,
-        correctAnswer: correctAnswers[0] || "",
-        isMultiple: correctAnswers.length > 1,
-        explanation: $("editExplanation")?.value.trim() || "",
-        mnemonic: $("editMnemonic")?.value.trim() || "",
-        buzzword: $("editBuzzword")?.value.trim() || ""
+        explanation: $("editQExplanation")?.value.trim() || "",
+        mnemonic: $("editQMnemonic")?.value.trim() || "",
+        buzzword: $("editQBuzzwords")?.value.trim() || ""
       };
+
+      if (isPrak) {
+        updates.praktikumSlots = JSON.parse($("editPrakJson")?.value || "[]");
+      } else {
+        const options = {};
+        ["A", "B", "C", "D", "E"].forEach(k => {
+          const val = $(`editOpt${k}`)?.value.trim();
+          if (val !== undefined && val !== "") options[k] = val;
+        });
+        const correctAnswers = ($("editCbtAnswerKey")?.value || "")
+          .split(/[,;\s]+/)
+          .map(k => k.trim().toUpperCase())
+          .filter(Boolean);
+
+        updates.options = options;
+        updates.correctAnswers = correctAnswers;
+        updates.correctAnswer = correctAnswers[0] || "";
+        updates.isMultiple = correctAnswers.length > 1;
+      }
 
       await window.IrisDB.updateQuestion(moduleId, questionId, updates);
 
-      $("editQuestionModal")?.classList.add("hidden");
-      $("editQuestionModal")?.classList.remove("flex");
+      const linkedReportId = $("editQReportId")?.value;
+      if (linkedReportId) {
+        await window.IrisDB.resolveQuestionReport(linkedReportId).catch(() => {});
+        await loadReportsInbox();
+      }
+
+      $("quickEditModal")?.classList.add("hidden");
+      $("quickEditModal")?.classList.remove("flex");
       await loadSavedQuestionsManager(moduleId);
       showAdminToast("Perubahan soal berhasil disimpan!", "success");
     } catch (err) {
@@ -794,17 +829,17 @@ function initQuestionManagerControls() {
       showAdminToast("Gagal menyimpan perubahan soal: " + err.message, "error");
     } finally {
       btn.disabled = false;
-      btn.innerHTML = `<i class="fa-solid fa-check"></i> Simpan Perubahan`;
+      btn.innerHTML = origHTML;
     }
   });
 }
 
 /* =========================================================
-   5. QUESTION REPORTS INBOX (PENGADUAN SOAL)
+   5. KOTAK MASUK PENGADUAN SOAL (#reportsListContainer)
    ========================================================= */
 async function loadReportsInbox() {
-  const box = $("reportsInboxList");
-  const badge = $("openReportsCount");
+  const box = $("reportsListContainer");
+  const badge = $("openReportsBadge");
   if (!box) return;
 
   try {
@@ -813,26 +848,26 @@ async function loadReportsInbox() {
     if (badge) badge.textContent = `${openReports.length} Aktif`;
 
     if (reports.length === 0) {
-      box.innerHTML = `<p class="text-xs text-slate-400 italic text-center py-6">Belum ada laporan pengaduan soal masuk.</p>`;
+      box.innerHTML = `<p class="text-xs text-slate-400 italic text-center py-4">Belum ada pengaduan soal masuk.</p>`;
       return;
     }
 
     box.innerHTML = reports.map(r => {
       const resolved = r.status === "resolved";
       return `
-        <div class="rounded-xl border ${resolved ? "border-slate-200 dark:border-slate-800 opacity-65" : "border-rose-200 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20"} p-4 space-y-2">
+        <div class="rounded-xl border ${resolved ? "border-slate-200 dark:border-slate-800 opacity-60" : "border-rose-200 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20"} p-3 space-y-1.5 text-xs">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${resolved ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${resolved ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}">
               ${resolved ? "Selesai" : escapeHTML(r.category || "Kendala Soal")}
             </span>
-            <span class="text-[11px] text-slate-500">${escapeHTML(r.moduleTitle || "")} • Pelapor: ${escapeHTML(r.reporterName || "Anonim")}</span>
+            <span class="text-[10px] text-slate-500">${escapeHTML(r.moduleTitle || "")} • ${escapeHTML(r.reporterName || "Anonim")}</span>
           </div>
-          <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">Soal: "${escapeHTML(r.questionPreview || r.questionId || "-")}"</p>
-          <p class="text-xs text-slate-600 dark:text-slate-300">${escapeHTML(r.description || "")}</p>
+          <p class="font-semibold text-slate-700 dark:text-slate-200 line-clamp-1">"${escapeHTML(r.questionPreview || r.questionId || "-")}"</p>
+          <p class="text-slate-600 dark:text-slate-300">${escapeHTML(r.description || "")}</p>
           ${!resolved ? `
-            <div class="pt-1 flex justify-end">
+            <div class="pt-1 flex justify-end gap-1.5">
               <button type="button" data-resolve-rid="${escapeHTML(r.id)}"
-                      class="resolveReportBtn px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                      class="resolveReportBtn px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold">
                 <i class="fa-solid fa-check"></i> Tandai Selesai
               </button>
             </div>
@@ -846,9 +881,9 @@ async function loadReportsInbox() {
         try {
           await window.IrisDB.resolveQuestionReport(btn.dataset.resolveRid);
           await loadReportsInbox();
-          showAdminToast("Laporan ditandai selesai.", "success");
+          showAdminToast("Pengaduan ditandai selesai.", "success");
         } catch (err) {
-          showAdminToast("Gagal memperbarui status laporan: " + err.message, "error");
+          showAdminToast("Gagal memperbarui laporan: " + err.message, "error");
         }
       });
     });
@@ -862,9 +897,11 @@ async function loadReportsInbox() {
    ========================================================= */
 document.addEventListener("DOMContentLoaded", async () => {
   initModuleCreator();
-  initBulkImporter();
   initPhotoUploader();
+  initBulkImporter();
   initQuestionManagerControls();
+
+  $("refreshReportsBtn")?.addEventListener("click", loadReportsInbox);
 
   await refreshModulesDropdown();
   await loadReportsInbox();
