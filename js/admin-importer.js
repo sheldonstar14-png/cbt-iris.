@@ -69,7 +69,7 @@ async function handleBulkImageUpload() {
   const files = Array.from(input?.files || []);
 
   if (files.length === 0) {
-    showAdminToast("Pilih minimal satu file gambar preparat terlebih dahulu", "warning");
+    showAdminToast("Pilih minimal satu file gambar terlebih dahulu", "warning");
     return;
   }
 
@@ -201,7 +201,6 @@ function parseRawInputToQuestions() {
     return;
   }
 
-  // A. Input JSON Langsung
   if (raw.startsWith("[") || raw.startsWith("{")) {
     try {
       const parsed = JSON.parse(raw);
@@ -238,7 +237,6 @@ function parseRawInputToQuestions() {
     }
   }
 
-  // Normalisasi baris baru sebelum nomor soal & bagian kunci
   const preparedText = raw
     .replace(/(^|\s)(\d{1,3}[\.\)]\s+(?=[A-Z]))/g, "\n$2")
     .replace(/\s*(Jawaban yang Benar\s*:)/gi, "\n$1")
@@ -258,11 +256,9 @@ function parseRawInputToQuestions() {
     if (engineType === "cbt" && isDiktatFormat) {
       const vignettePart = cleanBlock.split(/Jawaban yang Benar\s*:/i)[0].trim();
 
-      // Ambil kunci jawaban (misal "Jawaban yang Benar: c. Efek obat...")
       const ansHeaderMatch = cleanBlock.match(/Jawaban yang Benar\s*:\s*([a-eA-E])[\.\)]/i);
       const answerKey = ansHeaderMatch ? [ansHeaderMatch[1].toUpperCase()] : ["A"];
 
-      // Ambil seluruh area mulai dari Penjelasan Mendetail Setiap Opsi hingga Ringkasan Belajar
       const detailSectionMatch = cleanBlock.match(
         /Penjelasan Mendetail Setiap Opsi\s*:([\s\S]*?)(?=Ringkasan Belajar|Mnemonic\s*:|Buzzwords?\s*:|$)/i
       );
@@ -271,7 +267,6 @@ function parseRawInputToQuestions() {
       const options = {};
       const optionExplanations = [];
 
-      // Tangkap pola fleksibel: [bullet/spasi/awal] a. <teks opsi> (BENAR|SALAH...) <penjelasan opsi>
       const optItemRegex =
         /(?:^|[\n•●▪\-])\s*([a-eA-E])[\.\)]\s*([\s\S]*?)\s*\((BENAR|SALAH[^\)]*)\)\s*([\s\S]*?)(?=(?:[\n•●▪\-])\s*[a-eA-E][\.\)]\s|$)/gi;
 
@@ -286,7 +281,6 @@ function parseRawInputToQuestions() {
         optionExplanations.push(`• ${letter} (${statusLabel}): ${optExplain}`);
       }
 
-      // Fallback jika tanda kurung (BENAR)/(SALAH) tidak ditemukan pada salah satu opsi
       if (Object.keys(options).length === 0 && detailSection) {
         const letters = ["a", "b", "c", "d", "e"];
         letters.forEach((letLow, i) => {
@@ -303,7 +297,6 @@ function parseRawInputToQuestions() {
         });
       }
 
-      // Ekstrak Mnemonic, Buzzwords, & Pitfall
       const mnemonicMatch = cleanBlock.match(/Mnemonic\s*:\s*([\s\S]*?)(?=(?:[•●▪\-]\s*)?Buzzwords?\s*:|(?:[•●▪\-]\s*)?Pitfall\s*:|$)/i);
       const buzzwordMatch = cleanBlock.match(/Buzzwords?\s*:\s*([\s\S]*?)(?=(?:[•●▪\-]\s*)?Pitfall\s*:|(?:[•●▪\-]\s*)?Mnemonic\s*:|$)/i);
       const pitfallMatch = cleanBlock.match(/Pitfall\s*:\s*([\s\S]*)$/i);
@@ -333,7 +326,6 @@ function parseRawInputToQuestions() {
       };
     }
 
-    // Format Standar (A. B. C. D. E. + Jawaban: + Pembahasan:)
     const topicMatch = cleanBlock.match(/(?:Topik|Topic)\s*:\s*(.+)/i);
     const explainMatch = cleanBlock.match(/(?:Pembahasan|Explanation)\s*:\s*([\s\S]*?)(?=\n(?:Mnemonic|Buzzword|Gambar|Jawaban|Kunci|Spesies|Stadium|Karakteristik)\s*:|$)/i);
     const mnemonicMatch = cleanBlock.match(/(?:Mnemonic|Jembatan Keledai)\s*:\s*([\s\S]*?)(?=\n(?:Buzzword|Pembahasan|Gambar)\s*:|$)/i);
@@ -481,17 +473,31 @@ function renderDraftPreviewList() {
               (q.fields || []).map(f => `${f.label}: ${(f.accepted_answers || []).join(" / ")}`).join(" | ")
             )}</p>`;
 
+      const imgPreview = q.image_url
+        ? `<div class="flex items-center gap-2 pt-1">
+             <img src="${escapeHTML(q.image_url)}" class="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700" />
+             <span class="text-[11px] text-teal-600 dark:text-teal-400 font-semibold">Foto terlampir</span>
+           </div>`
+        : "";
+
       return `
         <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-1.5 text-xs">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
             <span class="font-display font-bold text-brand-600 dark:text-brand-400">
               #${idx + 1} · [${q.engine_type.toUpperCase()}] · ${escapeHTML(q.topic)} · Kunci: ${(q.answer_key || []).join(", ")}
             </span>
-            <button type="button" data-remove-draft="${idx}" class="text-rose-500 hover:underline font-semibold">
-              Hapus
-            </button>
+            <div class="flex items-center gap-2">
+              <label class="cursor-pointer px-2 py-1 rounded bg-teal-50 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 font-semibold text-[11px]">
+                <i class="fa-solid fa-image mr-1"></i> ${q.image_url ? "Ganti Foto" : "+ Upload Foto"}
+                <input type="file" accept="image/*" data-draft-img="${idx}" class="draftSingleImgInput hidden" />
+              </label>
+              <button type="button" data-remove-draft="${idx}" class="text-rose-500 hover:underline font-semibold">
+                Hapus
+              </button>
+            </div>
           </div>
           <p class="text-slate-800 dark:text-slate-100 font-medium">${escapeHTML(q.vignette)}</p>
+          ${imgPreview}
           ${optPreviewHTML}
           <div class="flex flex-wrap gap-2 text-[11px] text-slate-500 pt-1">
             <span>Pembahasan: ${q.explanation ? "✅" : "⚠️ Kosong"}</span>
@@ -502,6 +508,24 @@ function renderDraftPreviewList() {
       `;
     })
     .join("");
+
+  container.querySelectorAll(".draftSingleImgInput").forEach(inp => {
+    inp.addEventListener("change", async e => {
+      const i = Number(inp.dataset.draftImg);
+      const file = e.target.files?.[0];
+      if (!file || !parsedDraftQuestions[i]) return;
+      try {
+        showAdminToast(`Mengunggah foto untuk soal #${i + 1}...`, "info");
+        const webpBlob = await compressImageToWebP(file);
+        const url = await IrisDB.uploadPreparatImage(webpBlob, file.name, "preparat");
+        parsedDraftQuestions[i].image_url = url;
+        renderDraftPreviewList();
+        showAdminToast(`Foto berhasil dilampirkan ke soal #${i + 1}!`, "success");
+      } catch (err) {
+        showAdminToast("Gagal upload foto: " + err.message, "error");
+      }
+    });
+  });
 
   container.querySelectorAll("button[data-remove-draft]").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -601,6 +625,9 @@ async function loadSavedQuestionsManager(moduleId) {
           (q.engine_type || "cbt") === "praktikum"
             ? `${(q.fields || []).length} kolom praktikum`
             : `${optCount} opsi · Kunci: ${(q.answer_key || []).join(", ")}`;
+        const imgBadge = q.image_url
+          ? `<span class="px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300 text-[10px] font-semibold"><i class="fa-regular fa-image"></i> Foto</span>`
+          : "";
 
         return `
           <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 flex items-start justify-between gap-3 text-xs">
@@ -608,6 +635,7 @@ async function loadSavedQuestionsManager(moduleId) {
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-display font-bold text-brand-600 dark:text-brand-400">Soal #${idx + 1}</span>
                 <span class="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-[10px] font-semibold">${escapeHTML(q.topic || "Umum")}</span>
+                ${imgBadge}
                 <span class="text-[11px] font-semibold ${optCount === 0 && (q.engine_type || "cbt") === "cbt" ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400"}">
                   ${escapeHTML(statusText)}
                 </span>

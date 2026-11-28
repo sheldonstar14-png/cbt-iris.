@@ -1,64 +1,8 @@
 // ============================================================================
-// CBT IRIS — CBT QUESTION RENDERER & STRUCTURED EXPLANATION ENGINE
+// CBT IRIS — CBT QUESTION RENDERER (SINGLE/MULTI-ANSWER, IMAGE & EXPLANATION)
 // ============================================================================
 
 import { STATE } from "./state.js";
-
-// Helper untuk merender blok Pembahasan, Mnemonic, & Buzzword secara seragam
-export function buildStructuredExplanationHTML(question) {
-  const explanation = question.explanation || "Belum ada pembahasan tertulis untuk soal ini.";
-  const mnemonic = question.mnemonic || "";
-  const buzzwords = Array.isArray(question.buzzwords)
-    ? question.buzzwords.filter(Boolean)
-    : typeof question.buzzwords === "string" && question.buzzwords.trim()
-      ? question.buzzwords.split(",").map(s => s.trim()).filter(Boolean)
-      : [];
-
-  let html = `
-    <div class="space-y-3 text-sm">
-      <!-- Pembahasan Mekanistik -->
-      <div class="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5">
-        <p class="text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400 mb-1.5 flex items-center gap-1.5">
-          <i class="fa-solid fa-book-open-reader"></i> Pembahasan & Analisis
-        </p>
-        <div class="text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">${escapeHTML(explanation)}</div>
-      </div>
-  `;
-
-  // Mnemonic (jika tersedia)
-  if (mnemonic) {
-    html += `
-      <div class="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 p-3.5">
-        <p class="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 mb-1 flex items-center gap-1.5">
-          <i class="fa-solid fa-brain"></i> Mnemonic / Jembatan Keledai
-        </p>
-        <div class="text-amber-900 dark:text-amber-100 leading-relaxed whitespace-pre-line">${escapeHTML(mnemonic)}</div>
-      </div>
-    `;
-  }
-
-  // Buzzwords (jika tersedia)
-  if (buzzwords.length > 0) {
-    html += `
-      <div class="rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 p-3.5">
-        <p class="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 mb-2 flex items-center gap-1.5">
-          <i class="fa-solid fa-tags"></i> Buzzword Kunci
-        </p>
-        <div class="flex flex-wrap gap-1.5">
-          ${buzzwords
-            .map(
-              bw =>
-                `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">${escapeHTML(bw)}</span>`
-            )
-            .join("")}
-        </div>
-      </div>
-    `;
-  }
-
-  html += `</div>`;
-  return html;
-}
 
 export function escapeHTML(str) {
   if (str === null || str === undefined) return "";
@@ -66,7 +10,8 @@ export function escapeHTML(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 // ============================================================================
@@ -77,127 +22,185 @@ export function renderCBTQuestion(question, existingAnswer, callbacks) {
   const container = document.getElementById("engineContainer");
   if (!container) return;
 
-  const rawKeys = Array.isArray(question.answer_key)
-    ? question.answer_key
-    : [question.answer_key];
-  const isMulti = rawKeys.filter(Boolean).length > 1;
+  const answerKeys = Array.isArray(question.answer_key)
+    ? question.answer_key.map(k => String(k).toUpperCase().trim())
+    : [String(question.answer_key || "").toUpperCase().trim()].filter(Boolean);
 
-  // Opsi terurut A, B, C, D, E
-  const optionEntries = Object.entries(question.options || {})
-    .filter(([_, val]) => val !== null && val !== undefined && String(val).trim() !== "")
-    .sort(([a], [b]) => a.localeCompare(b));
-
-  const selectedKeys = new Set(
-    existingAnswer?.selected || []
-  );
+  const isMulti = answerKeys.length > 1;
+  const selectedOptions = existingAnswer?.selected || [];
   const isLocked = Boolean(existingAnswer?.graded && STATE.mode === "instant");
 
-  // Badge tipe jawaban (Single vs Multi)
-  const badgeHTML = isMulti
-    ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-fuchsia-100 dark:bg-fuchsia-900/40 text-fuchsia-700 dark:text-fuchsia-300">
-         <i class="fa-solid fa-list-check"></i> Jawaban Ganda (${rawKeys.length} opsi benar)
+  const modeBadge = isMulti
+    ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-fuchsia-100 dark:bg-fuchsia-900/50 text-fuchsia-700 dark:text-fuchsia-300">
+         <i class="fa-solid fa-square-check"></i> Pilihan Ganda (Pilih ${answerKeys.length} Jawaban)
        </span>`
-    : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300">
+    : `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-brand-100 dark:bg-brand-900/50 text-brand-700 dark:text-brand-300">
          <i class="fa-regular fa-circle-dot"></i> Pilihan Tunggal
        </span>`;
 
-  // Gambar pendukung jika soal CBT memiliki gambar (EKG, radiologi, kurva farmako, dll.)
-  const imageHTML = question.image_url
-    ? `<div class="mt-3 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 p-2 flex justify-center">
-         <img src="${escapeHTML(question.image_url)}" alt="Gambar Soal"
-              class="max-h-80 object-contain rounded-lg cursor-zoom-in"
-              onclick="window.openZoomModal('${escapeHTML(question.image_url)}')">
-       </div>`
+  // Gambar pendukung soal CBT (EKG, Radiologi, Kurva, Sediaan Obat, dll.)
+  const hasImage = Boolean(question.image_url && String(question.image_url).trim() !== "");
+  const imageSectionHTML = hasImage
+    ? `
+      <div id="cbtImageFrame" class="rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-2.5 flex flex-col items-center">
+        <img src="${escapeHTML(question.image_url)}"
+             alt="Ilustrasi Soal CBT"
+             onerror="this.closest('#cbtImageFrame').innerHTML = window.renderMissingImagePlaceholder ? window.renderMissingImagePlaceholder() : '<p class=text-xs text-rose-500>Gambar gagal dimuat</p>';"
+             onclick="window.openZoomModal('${escapeHTML(question.image_url)}')"
+             class="max-h-72 sm:max-h-80 w-auto object-contain rounded-lg cursor-zoom-in transition-transform hover:scale-[1.01]" />
+        <button type="button" onclick="window.openZoomModal('${escapeHTML(question.image_url)}')"
+                class="mt-2 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 transition flex items-center gap-1">
+          <i class="fa-solid fa-magnifying-glass-plus text-brand-500"></i> Klik untuk Perbesar Gambar
+        </button>
+      </div>
+    `
     : "";
 
-  // Render daftar opsi jawaban
-  const optionsHTML = optionEntries
-    .map(([letter, text]) => {
-      const upper = letter.toUpperCase();
-      const isSelected = selectedKeys.has(upper);
-      const isCorrectKey = rawKeys.map(k => String(k).toUpperCase()).includes(upper);
+  const optionsObj = question.options || {};
+  const optionLetters = Object.keys(optionsObj).sort();
 
-      let cardClass =
-        "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-brand-400 dark:hover:border-brand-500";
-      let badgeLetterClass =
-        "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300";
-      let statusIcon = "";
+  const optionsHTML = optionLetters
+    .map(letter => {
+      const optText = optionsObj[letter];
+      const isSelected = selectedOptions.includes(letter);
+      const isCorrectOpt = answerKeys.includes(letter);
+
+      let cardStyle =
+        "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-brand-400 hover:bg-slate-50 dark:hover:bg-slate-800/70";
+      let badgeStyle =
+        "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200";
+      let rightIcon = "";
 
       if (isLocked) {
-        if (isCorrectKey) {
-          cardClass =
-            "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-100";
-          badgeLetterClass = "bg-emerald-500 text-white";
-          statusIcon = `<i class="fa-solid fa-circle-check text-emerald-500 text-base shrink-0"></i>`;
-        } else if (isSelected && !isCorrectKey) {
-          cardClass =
-            "border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-100";
-          badgeLetterClass = "bg-rose-500 text-white";
-          statusIcon = `<i class="fa-solid fa-circle-xmark text-rose-500 text-base shrink-0"></i>`;
-        } else {
-          cardClass =
-            "border-slate-200 dark:border-slate-800 opacity-60 bg-slate-50 dark:bg-slate-900/50";
+        if (isCorrectOpt && isSelected) {
+          cardStyle =
+            "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100";
+          badgeStyle = "bg-emerald-500 text-white";
+          rightIcon = `<i class="fa-solid fa-circle-check text-emerald-500 text-lg"></i>`;
+        } else if (isCorrectOpt && !isSelected) {
+          cardStyle =
+            "border-emerald-500 border-dashed bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-200";
+          badgeStyle = "bg-emerald-600 text-white";
+          rightIcon = `<span class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Kunci</span>`;
+        } else if (!isCorrectOpt && isSelected) {
+          cardStyle =
+            "border-rose-500 bg-rose-50/80 dark:bg-rose-950/40 text-rose-950 dark:text-rose-100";
+          badgeStyle = "bg-rose-500 text-white";
+          rightIcon = `<i class="fa-solid fa-circle-xmark text-rose-500 text-lg"></i>`;
         }
       } else if (isSelected) {
-        cardClass =
-          "border-brand-500 bg-brand-50 dark:bg-brand-900/30 ring-1 ring-brand-500";
-        badgeLetterClass = "bg-brand-600 text-white";
+        cardStyle =
+          "border-brand-500 bg-brand-50/70 dark:bg-brand-950/40 text-brand-950 dark:text-brand-100 shadow-sm";
+        badgeStyle = "bg-brand-600 text-white";
+        rightIcon = isMulti
+          ? `<i class="fa-solid fa-square-check text-brand-600 dark:text-brand-400 text-base"></i>`
+          : `<i class="fa-solid fa-circle-dot text-brand-600 dark:text-brand-400 text-base"></i>`;
       }
 
       return `
         <button type="button"
-                data-option="${upper}"
+                data-option="${escapeHTML(letter)}"
                 ${isLocked ? "disabled" : ""}
-                class="cbt-opt-btn w-full text-left rounded-xl border-2 p-3.5 transition-all flex items-start gap-3 ${cardClass}">
-          <span class="w-8 h-8 rounded-lg font-display font-bold text-sm flex items-center justify-center shrink-0 transition ${badgeLetterClass}">
-            ${upper}
+                class="cbt-opt-btn w-full text-left rounded-xl border-2 p-3.5 transition-all flex items-center gap-3 ${cardStyle} ${isLocked ? "cursor-default" : "cursor-pointer"}">
+          <span class="w-8 h-8 rounded-lg font-display font-bold text-sm flex items-center justify-center shrink-0 transition-colors ${badgeStyle}">
+            ${escapeHTML(letter)}
           </span>
-          <span class="flex-1 text-sm sm:text-[15px] leading-relaxed pt-0.5">${escapeHTML(text)}</span>
-          ${statusIcon}
+          <span class="flex-1 text-sm sm:text-[15px] leading-snug">${escapeHTML(optText)}</span>
+          ${rightIcon ? `<span class="shrink-0 ml-1">${rightIcon}</span>` : ""}
         </button>
       `;
     })
     .join("");
 
   container.innerHTML = `
-    <div class="space-y-4">
-      <!-- Vignette & Gambar -->
-      <div class="px-5 pt-4">
-        <div class="mb-2.5 flex items-center justify-between flex-wrap gap-2">
-          ${badgeHTML}
-          ${
-            question.image_url
-              ? `<span class="text-[11px] font-semibold text-medi-600 dark:text-medi-400"><i class="fa-regular fa-image mr-1"></i>Klik gambar untuk memperbesar</span>`
-              : ""
-          }
-        </div>
-        <div id="vignetteText" class="vignette-zoom text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line text-[15px] sm:text-base">${escapeHTML(
-          question.vignette || ""
-        )}</div>
-        ${imageHTML}
+    <div class="p-5 space-y-4">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        ${modeBadge}
+        ${
+          isMulti && !isLocked
+            ? `<span class="text-xs text-slate-500 dark:text-slate-400">Terpilih: <strong>${selectedOptions.length}</strong> opsi</span>`
+            : ""
+        }
       </div>
 
-      <!-- Pilihan Jawaban -->
-      <div id="cbtOptionsWrap" class="px-5 pb-2 space-y-2.5">
+      ${imageSectionHTML}
+
+      <div id="vignetteText" class="vignette-zoom text-sm sm:text-base text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line font-normal">
+        ${escapeHTML(question.vignette || "")}
+      </div>
+
+      <div id="cbtOptionsWrap" class="space-y-2.5 pt-1">
         ${optionsHTML}
       </div>
     </div>
   `;
 
-  // Pasang event listener pilihan opsi
-  if (!isLocked) {
+  if (!isLocked && callbacks?.onToggleOption) {
     container.querySelectorAll(".cbt-opt-btn").forEach(btn => {
       btn.addEventListener("click", () => {
-        const opt = btn.dataset.option;
-        callbacks.onToggleOption(opt, isMulti);
+        const chosenLetter = btn.dataset.option;
+        callbacks.onToggleOption(chosenLetter, isMulti);
       });
     });
   }
 }
 
 // ============================================================================
-// RENDER PANEL FEEDBACK INSTAN CBT
+// RENDER PANEL FEEDBACK INSTAN (PEMBAHASAN, MNEMONIC, & BUZZWORD)
 // ============================================================================
+
+export function buildStructuredExplanationHTML(question) {
+  const explanationText = question.explanation || "Belum ada pembahasan tertulis untuk soal ini.";
+  const mnemonicText = question.mnemonic ? String(question.mnemonic).trim() : "";
+  const buzzwords = Array.isArray(question.buzzwords)
+    ? question.buzzwords.filter(Boolean)
+    : typeof question.buzzwords === "string" && question.buzzwords.trim()
+      ? question.buzzwords.split(",").map(s => s.trim()).filter(Boolean)
+      : [];
+
+  const mnemonicBlock = mnemonicText
+    ? `
+      <div class="rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/80 p-3.5">
+        <p class="font-display font-bold text-xs uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5 mb-1">
+          <i class="fa-solid fa-brain text-amber-500"></i> Mnemonic / Jembatan Keledai
+        </p>
+        <p class="text-xs sm:text-sm text-amber-950 dark:text-amber-100 leading-relaxed whitespace-pre-line">${escapeHTML(mnemonicText)}</p>
+      </div>
+    `
+    : "";
+
+  const buzzwordBlock =
+    buzzwords.length > 0
+      ? `
+      <div class="rounded-xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800/80 p-3.5">
+        <p class="font-display font-bold text-xs uppercase tracking-wider text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5 mb-2">
+          <i class="fa-solid fa-key text-indigo-500"></i> Buzzword & Kata Kunci Klinis
+        </p>
+        <div class="flex flex-wrap gap-1.5">
+          ${buzzwords
+            .map(
+              bw =>
+                `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-100 dark:bg-indigo-900/70 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">${escapeHTML(bw)}</span>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `
+      : "";
+
+  return `
+    <div class="space-y-3 pt-1">
+      <div class="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5">
+        <p class="font-display font-bold text-xs uppercase tracking-wider text-brand-700 dark:text-brand-300 flex items-center gap-1.5 mb-1.5">
+          <i class="fa-solid fa-book-medical text-brand-500"></i> Pembahasan & Mekanisme
+        </p>
+        <p class="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">${escapeHTML(explanationText)}</p>
+      </div>
+      ${mnemonicBlock}
+      ${buzzwordBlock}
+    </div>
+  `;
+}
 
 export function renderCBTFeedback(question, answerRecord) {
   const explainBox = document.getElementById("instantExplain");
@@ -214,7 +217,7 @@ export function renderCBTFeedback(question, answerRecord) {
     ? "Jawaban Tepat!"
     : grade.isPartiallyCorrect
       ? `Sebagian Tepat (Skor ${grade.score}%)`
-      : "Jawaban Kurang Tepat";
+      : "Jawaban Belum Tepat";
 
   const statusIcon = grade.isFullyCorrect
     ? "fa-circle-check"
@@ -222,15 +225,17 @@ export function renderCBTFeedback(question, answerRecord) {
       ? "fa-circle-exclamation"
       : "fa-circle-xmark";
 
+  const keyLabel = (grade.correctKeys || []).join(", ");
+
   explainBox.innerHTML = `
     <div class="px-5 py-3.5 ${headerStyle} flex items-center justify-between flex-wrap gap-2">
       <div class="flex items-center gap-2 font-display font-bold text-base">
         <i class="fa-solid ${statusIcon} text-lg"></i>
         <span>${statusText}</span>
       </div>
-      <div class="text-xs font-semibold bg-black/20 px-3 py-1 rounded-full">
-        Kunci: ${grade.correctKeys.join(", ")} · Pilihanmu: ${grade.userKeys.join(", ") || "-"}
-      </div>
+      <span class="text-xs font-semibold bg-black/20 px-3 py-1 rounded-full">
+        Kunci Jawaban: ${escapeHTML(keyLabel)}
+      </span>
     </div>
     <div class="p-5">
       ${buildStructuredExplanationHTML(question)}

@@ -284,7 +284,6 @@ async function loadModulesFromFirestore() {
       btn.addEventListener("click", () => selectModule(btn.dataset.moduleId));
     });
 
-    // Otomatis pilih modul pertama
     await selectModule(modules[0].id);
     renderResumeButtons();
   } catch (err) {
@@ -300,7 +299,6 @@ async function selectModule(moduleId) {
   STATE.activeModule = mod;
   STATE.engineType = (mod.engine_type || "cbt").toLowerCase();
 
-  // Sorot kartu modul aktif
   document.querySelectorAll(".moduleCardBtn").forEach(btn => {
     const active = btn.dataset.moduleId === moduleId;
     btn.classList.toggle("border-brand-500", active);
@@ -322,7 +320,6 @@ async function selectModule(moduleId) {
     STATE.allModuleQuestions = questions;
     STATE.cheatsheets = cheatsheets;
 
-    // Kumpulkan topik yang benar-benar memiliki soal
     const countPerTopic = {};
     questions.forEach(q => {
       const t = q.topic || "Umum";
@@ -379,7 +376,6 @@ function updateSelectedQuestionCounter() {
   if (labelEl) labelEl.textContent = `dari ${STATE.allModuleQuestions.length} soal tersedia di modul ini`;
 }
 
-// Render tombol "Lanjutkan Progres" per modul yang memiliki sesi tersimpan
 function renderResumeButtons() {
   const wrap = document.getElementById("resumeSessionsWrap");
   if (!wrap) return;
@@ -525,20 +521,16 @@ function renderCurrentQuestion() {
   const existing = STATE.answers[q.id] || null;
   const qEngine = (q.engine_type || STATE.engineType || "cbt").toLowerCase();
 
-  // Header kartu soal
   document.getElementById("qNumberBadge").textContent = STATE.currentIndex + 1;
   document.getElementById("qTopicLabel").textContent = `${STATE.activeModule?.title || ""} · ${q.topic || "Umum"}`;
 
-  // Hint panel reset
   const hintPanel = document.getElementById("hintPanel");
   hintPanel.classList.add("hidden");
 
-  // Sembunyikan/tampilkan penjelasan instan
   const explainBox = document.getElementById("instantExplain");
   explainBox.classList.add("hidden");
   explainBox.innerHTML = "";
 
-  // Render sesuai Engine Type
   if (qEngine === "praktikum") {
     renderPraktikumQuestion(q, existing, {
       onClearFields: () => {}
@@ -555,10 +547,6 @@ function renderCurrentQuestion() {
     }
   }
 
-  // Tingkat keyakinan
-  setConfidenceUI(existing?.confidence || null);
-
-  // Status bookmark
   const isBookmarked = STATE.bookmarks.includes(q.id);
   const bmIcon = document.getElementById("bookmarkIcon");
   if (bmIcon) {
@@ -567,7 +555,6 @@ function renderCurrentQuestion() {
       : "fa-regular fa-flag text-sm";
   }
 
-  // Tombol navigasi & submit
   document.getElementById("prevBtn").disabled = STATE.currentIndex === 0;
   document.getElementById("nextBtn").disabled = STATE.currentIndex === STATE.questions.length - 1;
 
@@ -582,7 +569,6 @@ function renderCurrentQuestion() {
 function handleCBTOptionClick(question, optLetter, isMulti) {
   const existing = STATE.answers[question.id] || {
     selected: [],
-    confidence: getSelectedConfidence(),
     graded: false
   };
 
@@ -614,12 +600,6 @@ function submitCurrentAnswer() {
   if (!q) return;
 
   const qEngine = (q.engine_type || STATE.engineType || "cbt").toLowerCase();
-  const confidence = getSelectedConfidence();
-
-  if (!confidence) {
-    showToast("Pilih tingkat keyakinan (Yakin / Ragu / Tebak) dulu", "warning");
-    return;
-  }
 
   let userInput;
   if (qEngine === "praktikum") {
@@ -642,7 +622,6 @@ function submitCurrentAnswer() {
   const record = {
     ...(STATE.answers[q.id] || {}),
     ...(qEngine === "praktikum" ? { fieldValues: userInput } : { selected: userInput }),
-    confidence,
     grade,
     graded: true,
     timestamp: Date.now()
@@ -650,7 +629,6 @@ function submitCurrentAnswer() {
 
   STATE.answers[q.id] = record;
 
-  // Efek suara & gamifikasi energi
   playFeedbackSound(grade.isFullyCorrect, grade.isPartiallyCorrect);
 
   if (STATE.gamifEnabled && STATE.mode === "instant") {
@@ -696,7 +674,7 @@ function triggerEnergyStreakPopup() {
 }
 
 // ============================================================================
-// 7. HINT, CONFIDENCE, BOOKMARK, TIMER & PALET NAVIGASI
+// 7. HINT, BOOKMARK, TIMER & PALET NAVIGASI
 // ============================================================================
 
 function useQuestionHint() {
@@ -724,22 +702,6 @@ function useQuestionHint() {
     updateTopMetrics();
     showToast("Hint dibuka (−5 energi)", "warning");
   }
-}
-
-function setConfidenceUI(level) {
-  document.querySelectorAll(".confBtn").forEach(btn => {
-    const active = btn.dataset.conf === level;
-    btn.classList.toggle("border-brand-500", active);
-    btn.classList.toggle("bg-brand-50", active);
-    btn.classList.toggle("dark:bg-brand-900/30", active);
-    btn.classList.toggle("text-brand-700", active);
-    btn.classList.toggle("dark:text-brand-300", active);
-  });
-}
-
-function getSelectedConfidence() {
-  const activeBtn = document.querySelector(".confBtn.border-brand-500");
-  return activeBtn ? activeBtn.dataset.conf : null;
 }
 
 function toggleQuestionBookmark() {
@@ -872,7 +834,7 @@ function renderTimerLabel() {
 }
 
 // ============================================================================
-// 8. FITUR PENGADUAN SOAL (GAMBAR HILANG, JAWABAN SALAH, TYPO, DLL.)
+// 8. FITUR PENGADUAN SOAL
 // ============================================================================
 
 window.openReportModalWithPreset = function (presetType = "Kunci Jawaban Salah") {
@@ -931,7 +893,7 @@ async function handleSubmitQuestionReport() {
 }
 
 // ============================================================================
-// 9. HALAMAN HASIL, ANALITIK METAKOGNITIF, EKSPOR PDF & SOAL SALAH
+// 9. HALAMAN HASIL, ANALISIS PER TOPIK, EKSPOR PDF & SOAL SALAH
 // ============================================================================
 
 function finishQuizSession() {
@@ -973,7 +935,6 @@ function finishQuizSession() {
 
   const finalPct = total ? Math.round(scoreSum / total) : 0;
 
-  // Animasi Lingkaran Skor
   const ring = document.getElementById("ringProgress");
   const circumference = 326.7;
   ring.style.strokeDashoffset = circumference - (finalPct / 100) * circumference;
@@ -996,7 +957,6 @@ function finishQuizSession() {
   document.getElementById("statSkip").textContent = skipCount;
   document.getElementById("statStreak").textContent = STATE.maxStreak;
 
-  // Analisis Per Topik
   document.getElementById("topicAnalysis").innerHTML = Object.entries(perTopic)
     .map(([topic, d]) => {
       const avg = Math.round(d.scoreSum / d.total);
@@ -1015,31 +975,6 @@ function finishQuizSession() {
     })
     .join("");
 
-  // Analitik Metakognitif
-  const gradedAnswers = Object.values(STATE.answers).filter(a => a.graded);
-  const yakinList = gradedAnswers.filter(a => a.confidence === "yakin");
-  const tebakList = gradedAnswers.filter(a => a.confidence === "tebak");
-  const overconf = yakinList.length
-    ? Math.round((yakinList.filter(a => !a.grade.isFullyCorrect).length / yakinList.length) * 100)
-    : 0;
-  const lucky = tebakList.length
-    ? Math.round((tebakList.filter(a => a.grade.isFullyCorrect).length / tebakList.length) * 100)
-    : 0;
-
-  document.getElementById("confidenceAnalysis").innerHTML = `
-    <div class="grid sm:grid-cols-2 gap-2.5 text-xs">
-      <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
-        <p class="font-bold text-amber-800 dark:text-amber-300">Overconfidence Bias: ${overconf}%</p>
-        <p class="text-slate-600 dark:text-slate-400 mt-0.5">Persentase soal yang dijawab "Yakin" namun ternyata masih keliru.</p>
-      </div>
-      <div class="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800">
-        <p class="font-bold text-sky-800 dark:text-sky-300">Lucky Guess Rate: ${lucky}%</p>
-        <p class="text-slate-600 dark:text-slate-400 mt-0.5">Persentase soal yang dijawab "Tebak" namun berhasil tepat.</p>
-      </div>
-    </div>
-  `;
-
-  // Pembahasan Lengkap Semua Soal
   renderFullResultReview();
 }
 
@@ -1153,7 +1088,6 @@ function openCheatSheetModal() {
   const title = document.getElementById("cheatTitle");
   title.innerHTML = `<i class="fa-solid fa-bolt"></i> Cheat Sheet — ${escapeHTML(STATE.activeModule?.title || "Semua Modul")}`;
 
-  // Gabungkan dari koleksi cheatsheets + buzzwords/mnemonic soal modul aktif
   const items = [
     ...STATE.cheatsheets.map(c => ({
       title: c.title || c.topic || "Ringkasan",
@@ -1206,7 +1140,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initAuth();
   loadModulesFromFirestore();
 
-  // Header controls
   document.getElementById("themeToggle")?.addEventListener("click", toggleDarkMode);
   document.getElementById("cheatSheetBtn")?.addEventListener("click", openCheatSheetModal);
   document.getElementById("closeCheatBtn")?.addEventListener("click", () => closeModal("cheatModal"));
@@ -1224,7 +1157,6 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   });
 
-  // Pengaturan Cover (Mode, Gamifikasi, Urutan)
   document.querySelectorAll(".modeBtn").forEach(btn => {
     btn.addEventListener("click", () => {
       STATE.mode = btn.dataset.mode;
@@ -1261,7 +1193,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Filter topik Pilih Semua / Kosongkan
   document.getElementById("selectAllTopics")?.addEventListener("click", () => {
     document.querySelectorAll(".topicCheckbox").forEach(cb => (cb.checked = true));
     STATE.selectedTopics = Array.from(document.querySelectorAll(".topicCheckbox")).map(c => c.value);
@@ -1276,7 +1207,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("startBtn")?.addEventListener("click", startNewQuizSession);
 
-  // Navigasi & Aksi Quiz
   document.getElementById("prevBtn")?.addEventListener("click", () => goToQuestion(STATE.currentIndex - 1));
   document.getElementById("nextBtn")?.addEventListener("click", () => goToQuestion(STATE.currentIndex + 1));
   document.getElementById("submitBtn")?.addEventListener("click", submitCurrentAnswer);
@@ -1288,16 +1218,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (v) v.classList.toggle("text-lg");
   });
 
-  document.querySelectorAll(".confBtn").forEach(btn => {
-    btn.addEventListener("click", () => setConfidenceUI(btn.dataset.conf));
-  });
-
-  // Pengaduan Soal
   document.getElementById("reportBtn")?.addEventListener("click", () => window.openReportModalWithPreset());
   document.getElementById("closeReportBtn")?.addEventListener("click", () => closeModal("reportModal"));
   document.getElementById("submitReportBtn")?.addEventListener("click", handleSubmitQuestionReport);
 
-  // Selesai & Simpan Keluar
   document.getElementById("finishBtn")?.addEventListener("click", () => {
     const unanswered = STATE.questions.filter(q => !STATE.answers[q.id]?.graded).length;
     const msg = unanswered > 0
@@ -1314,7 +1238,6 @@ document.addEventListener("DOMContentLoaded", () => {
     showToast("Progres sesi disimpan!", "success");
   });
 
-  // Tombol Halaman Hasil
   document.getElementById("retryAllBtn")?.addEventListener("click", startNewQuizSession);
   document.getElementById("retryWrongBtn")?.addEventListener("click", retryWrongQuestionsOnly);
   document.getElementById("exportWrongBtn")?.addEventListener("click", exportWrongQuestionsText);
@@ -1326,7 +1249,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("confirmNo")?.addEventListener("click", () => closeModal("confirmModal"));
 
-  // Keyboard Shortcuts
   document.addEventListener("keydown", e => {
     const quizPage = document.getElementById("pageQuiz");
     if (!quizPage || quizPage.classList.contains("hidden")) return;

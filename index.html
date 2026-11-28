@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CBT Iris — Latihan Terpadu CBT & Praktikum</title>
 
-  <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -40,7 +39,6 @@
     };
   </script>
 
-  <!-- Google Fonts & Font Awesome -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -50,7 +48,6 @@
 
 <body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen antialiased">
 
-  <!-- Toast & Popup Streak -->
   <div id="toastBox" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
   <div id="energyPop" class="fixed inset-0 z-[95] hidden items-center justify-center pointer-events-none">
@@ -61,9 +58,7 @@
     </div>
   </div>
 
-  <!-- ====================================================================== -->
-  <!-- HEADER UTAMA                                                           -->
-  <!-- ====================================================================== -->
+  <!-- HEADER UTAMA -->
   <header id="appHeader" class="sticky top-0 z-40 glass border-b border-slate-200 dark:border-slate-800 shadow-sm">
     <div class="max-w-6xl mx-auto px-3 sm:px-5 py-3 flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 min-w-0">
@@ -100,13 +95,10 @@
 
   <main class="max-w-6xl mx-auto px-3 sm:px-5 py-5 sm:py-8">
 
-    <!-- ==================================================================== -->
-    <!-- HALAMAN 1: COVER & PEMILIHAN MODUL                                   -->
-    <!-- ==================================================================== -->
+    <!-- HALAMAN 1: COVER & PEMILIHAN MODUL -->
     <section id="pageCover" class="animate-fadeIn">
       <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
 
-        <!-- Banner Hero -->
         <div class="bg-gradient-to-br from-brand-600 via-brand-500 to-medi-600 px-6 sm:px-10 py-7 sm:py-9 text-white">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -116,11 +108,10 @@
               </div>
               <h2 class="font-display text-2xl sm:text-4xl font-extrabold leading-tight">CBT Iris</h2>
               <p class="mt-1.5 text-xs sm:text-sm opacity-90 max-w-xl">
-                Latihan soal CBT (Pilihan Tunggal & Ganda) serta Identifikasi Praktikum dinamis berbasis Cloud Firestore.
+                Latihan soal CBT (Pilihan Tunggal, Ganda & Bergambar) serta Identifikasi Praktikum dinamis berbasis Cloud Firestore.
               </p>
             </div>
 
-            <!-- Panel Akun Google / Guest -->
             <div class="bg-white/15 backdrop-blur-md rounded-xl p-3.5 border border-white/25 min-w-[240px]">
               <div id="authGuestBox" class="space-y-2">
                 <p class="text-[11px] font-medium opacity-95">Login Google untuk sinkronisasi progres lintas perangkat:</p>
@@ -153,13 +144,8 @@
           </div>
         </div>
 
-        <!-- Konten Cover -->
         <div class="p-5 sm:p-8 grid lg:grid-cols-3 gap-6">
-
-          <!-- Kolom Kiri (2/3): Pilih Modul & Pengaturan -->
           <div class="lg:col-span-2 space-y-6">
-
-            <!-- 1. Pilih Modul -->
             <div class="space-y-2.5">
               <div class="flex items-center justify-between">
                 <h3 class="font-display font-bold text-base flex items-center gap-2 text-slate-800 dark:text-slate-100">
@@ -172,7 +158,6 @@
               <div id="moduleGrid" class="grid sm:grid-cols-2 gap-3"></div>
             </div>
 
-            <!-- 2. Pengaturan Latihan -->
             <div class="space-y-3">
               <h3 class="font-display font-bold text-base flex items-center gap-2 text-slate-800 dark:text-slate-100">
                 <i class="fa-solid fa-sliders text-brand-500"></i> 2. Pengaturan Sesi
@@ -223,19 +208,16 @@
               </div>
             </div>
 
-            <!-- Panduan Singkat -->
             <div class="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
               <p class="font-display font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                 <i class="fa-solid fa-circle-info text-brand-500"></i> Fitur & Shortcut Keyboard
               </p>
-              <p>• <b>Mode CBT:</b> Tekan <code>A–E</code> untuk memilih opsi (mendukung pilihan tunggal & ganda), <code>Enter</code> untuk submit.</p>
+              <p>• <b>Mode CBT:</b> Tekan <code>A–E</code> untuk memilih opsi (mendukung pilihan tunggal, ganda, maupun soal bergambar), lalu tekan <code>Enter</code> untuk submit.</p>
               <p>• <b>Mode Praktikum:</b> Kolom isian menyesuaikan format soal (1 kolom hingga multi-kolom) dengan koreksi toleransi ejaan & kata kunci.</p>
               <p>• <b>Pengaduan Soal:</b> Klik ikon <i class="fa-solid fa-triangle-exclamation text-rose-500"></i> di layar soal jika menemukan gambar hilang atau kunci jawaban keliru.</p>
             </div>
-
           </div>
 
-          <!-- Kolom Kanan (1/3): Filter Topik & Tombol Mulai -->
           <div class="space-y-4">
             <div class="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-4 border border-slate-200 dark:border-slate-700">
               <h3 class="font-display font-bold text-sm flex items-center gap-2 mb-1 text-slate-800 dark:text-slate-100">
@@ -267,21 +249,15 @@
                 <i class="fa-solid fa-play"></i> Mulai Latihan Baru
               </button>
 
-              <!-- Daftar Tombol Lanjutkan Progres per Modul -->
               <div id="resumeSessionsWrap" class="hidden space-y-2"></div>
             </div>
           </div>
-
         </div>
       </div>
     </section>
 
-    <!-- ==================================================================== -->
-    <!-- HALAMAN 2: AREA PENGERJAAN SOAL (DUAL-ENGINE RENDERER)               -->
-    <!-- ==================================================================== -->
+    <!-- HALAMAN 2: AREA PENGERJAAN SOAL -->
     <section id="pageQuiz" class="hidden animate-fadeIn">
-
-      <!-- Bar Status Atas -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-4">
         <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 shadow-sm">
           <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">Progres</p>
@@ -331,13 +307,9 @@
         </div>
       </div>
 
-      <!-- Layout Utama: Kartu Soal + Sidebar Navigasi -->
       <div class="grid lg:grid-cols-[1fr_275px] gap-4">
-
-        <!-- Kiri: Kartu Soal Dinamis -->
         <div class="space-y-4">
           <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <!-- Header Soal -->
             <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <div class="flex items-center gap-2.5 min-w-0">
                 <span id="qNumberBadge" class="w-9 h-9 rounded-lg bg-brand-600 text-white font-display font-bold flex items-center justify-center text-sm shadow shrink-0">1</span>
@@ -352,35 +324,13 @@
               </button>
             </div>
 
-            <!-- Kontainer Render Dinamis (Diisi oleh engine-cbt.js atau engine-praktikum.js) -->
             <div id="engineContainer"></div>
 
-            <!-- Panel Hint -->
             <div id="hintPanel" class="hidden mx-5 mb-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
               <p class="font-bold flex items-center gap-1.5 mb-1"><i class="fa-solid fa-lightbulb"></i> Petunjuk Konsep</p>
               <p id="hintText"></p>
             </div>
 
-            <!-- Tingkat Keyakinan -->
-            <div class="px-5 pb-4 pt-2">
-              <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">Tingkat Keyakinan</p>
-              <div class="grid grid-cols-3 gap-2">
-                <button type="button" data-conf="yakin"
-                        class="confBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-emerald-400 transition flex items-center justify-center gap-1.5">
-                  <i class="fa-solid fa-circle-check text-emerald-500"></i> Yakin
-                </button>
-                <button type="button" data-conf="ragu"
-                        class="confBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-amber-400 transition flex items-center justify-center gap-1.5">
-                  <i class="fa-solid fa-circle-question text-amber-500"></i> Ragu
-                </button>
-                <button type="button" data-conf="tebak"
-                        class="confBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-rose-400 transition flex items-center justify-center gap-1.5">
-                  <i class="fa-solid fa-dice text-rose-500"></i> Tebak
-                </button>
-              </div>
-            </div>
-
-            <!-- Bar Tombol Navigasi & Submit -->
             <div class="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
               <button id="prevBtn" type="button"
                       class="text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 transition flex items-center gap-1.5 disabled:opacity-40">
@@ -399,11 +349,9 @@
             </div>
           </div>
 
-          <!-- Panel Pembahasan Instan (Pembahasan, Mnemonic, Buzzword) -->
           <div id="instantExplain" class="hidden bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 overflow-hidden animate-slideUp"></div>
         </div>
 
-        <!-- Kanan: Sidebar Palet Navigasi -->
         <aside class="lg:sticky lg:top-20 h-fit space-y-3">
           <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 p-4">
             <div class="flex items-center justify-between mb-2.5">
@@ -433,13 +381,10 @@
             <i class="fa-solid fa-floppy-disk"></i> Simpan Progres & Keluar
           </button>
         </aside>
-
       </div>
     </section>
 
-    <!-- ==================================================================== -->
-    <!-- HALAMAN 3: HASIL LATIHAN & ANALITIK                                  -->
-    <!-- ==================================================================== -->
+    <!-- HALAMAN 3: HASIL LATIHAN -->
     <section id="pageResult" class="hidden animate-fadeIn space-y-6">
       <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
         <div class="px-6 py-7 text-center text-white bg-gradient-to-br from-brand-600 to-medi-600">
@@ -486,14 +431,7 @@
               <h3 class="font-display font-bold text-sm flex items-center gap-2 mb-3">
                 <i class="fa-solid fa-chart-simple text-brand-500"></i> Analisis Penguasaan per Topik
               </h3>
-              <div id="topicAnalysis" class="space-y-2 max-h-56 overflow-y-auto pr-1"></div>
-            </div>
-
-            <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-4">
-              <h3 class="font-display font-bold text-sm flex items-center gap-2 mb-2.5">
-                <i class="fa-solid fa-brain text-medi-500"></i> Analitik Metakognitif
-              </h3>
-              <div id="confidenceAnalysis"></div>
+              <div id="topicAnalysis" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
             </div>
           </div>
         </div>
@@ -517,7 +455,6 @@
         </div>
       </div>
 
-      <!-- Review Pembahasan Lengkap -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
         <h3 class="font-display font-bold text-base flex items-center gap-2 mb-4">
           <i class="fa-solid fa-book-open text-brand-500"></i> Pembahasan, Mnemonic & Buzzword Lengkap
@@ -528,9 +465,7 @@
 
   </main>
 
-  <!-- ====================================================================== -->
-  <!-- MODAL: PENGADUAN SOAL (GAMBAR HILANG, JAWABAN SALAH, TYPO, DLL.)        -->
-  <!-- ====================================================================== -->
+  <!-- MODAL: PENGADUAN SOAL -->
   <div id="reportModal" class="hidden fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-3">
     <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden animate-pop">
       <div class="px-5 py-4 bg-rose-600 text-white flex items-center justify-between">
@@ -609,7 +544,6 @@
     </div>
   </div>
 
-  <!-- Entry Point ES Module -->
   <script type="module" src="js/app.js"></script>
 </body>
 </html>
