@@ -4,8 +4,8 @@
    ========================================================= */
 
 import "./firebase-config.js";
-import { renderCBTEngine, evaluateCBT } from "./engine-cbt.js";
-import { renderPraktikumEngine, evaluatePraktikum } from "./engine-praktikum.js";
+import * as CBTEngine from "./engine-cbt.js";
+import * as PraktikumEngine from "./engine-praktikum.js";
 
 const ADMIN_EMAIL = "s.winanda14@gmail.com";
 
@@ -35,6 +35,68 @@ const STATE = {
 };
 
 const $ = id => document.getElementById(id);
+
+/* =========================================================
+   ENGINE COMPATIBILITY ADAPTERS
+   ========================================================= */
+function invokeRenderCBT(container, q, ansState, isSubmitted, onDraftChange) {
+  const fn = CBTEngine.renderCBTEngine || CBTEngine.renderCBT || window.renderCBTEngine || window.renderCBT;
+  if (typeof fn === "function") {
+    fn(container, q, ansState, isSubmitted, onDraftChange);
+  }
+}
+
+function invokeEvaluateCBT(q, selectedKeys) {
+  const fn = CBTEngine.evaluateCBT || CBTEngine.gradeCBTAnswer || CBTEngine.gradeCBT || window.evaluateCBT || window.gradeCBTAnswer;
+  if (typeof fn === "function") {
+    const res = fn(q, selectedKeys);
+    if (res && typeof res === "object") return res;
+  }
+  const rawKeys = Array.isArray(q.correctAnswers) ? q.correctAnswers : [q.correctAnswer].filter(Boolean);
+  const expected = new Set(rawKeys.map(k => String(k).trim().toUpperCase()));
+  const chosen = new Set((selectedKeys || []).map(k => String(k).trim().toUpperCase()));
+  let hits = 0;
+  chosen.forEach(k => { if (expected.has(k)) hits++; });
+  const wrongPicks = chosen.size - hits;
+  if (expected.size > 0 && hits === expected.size && wrongPicks === 0) {
+    return { status: "correct", score: 1 };
+  }
+  if (hits > 0) {
+    const ratio = Math.max(0, (hits - wrongPicks * 0.5) / expected.size);
+    return { status: ratio > 0 ? "partial" : "wrong", score: ratio };
+  }
+  return { status: "wrong", score: 0 };
+}
+
+function invokeRenderPraktikum(container, q, ansState, isSubmitted) {
+  const fn = PraktikumEngine.renderPraktikumEngine || PraktikumEngine.renderPraktikum || window.renderPraktikumEngine || window.renderPraktikum;
+  if (typeof fn === "function") {
+    fn(container, q, ansState, isSubmitted);
+  }
+}
+
+function invokeEvaluatePraktikum(q, inputs) {
+  const fn = PraktikumEngine.evaluatePraktikum || PraktikumEngine.gradePraktikumAnswer || PraktikumEngine.gradePraktikum || window.evaluatePraktikum || window.gradePraktikumAnswer;
+  if (typeof fn === "function") {
+    const res = fn(q, inputs);
+    if (res && typeof res === "object") return res;
+  }
+  const slots = Array.isArray(q.praktikumSlots) ? q.praktikumSlots : [];
+  if (slots.length === 0) return { status: "wrong", score: 0 };
+  let matched = 0;
+  slots.forEach((slot, i) => {
+    const userVal = String((inputs || [])[i] || "").trim().toLowerCase();
+    const accepted = (slot.acceptedAnswers || []).map(a => String(a).trim().toLowerCase());
+    if (userVal && accepted.some(ans => userVal === ans || (ans.length >= 4 && userVal.includes(ans)))) {
+      matched++;
+    }
+  });
+  const score = matched / slots.length;
+  return {
+    status: score === 1 ? "correct" : score > 0 ? "partial" : "wrong",
+    score
+  };
+}
 
 function isCurrentUserAdmin() {
   return Boolean(
@@ -682,13 +744,12 @@ function renderQuestion() {
   $("hintBtn").classList.toggle("hidden", !q.hint);
   if (q.hint) $("hintText").textContent = q.hint;
 
-  // Render Dual Engine
+  // Render Dual Engine via Compatibility Adapters
   const container = $("engineContainer");
   if (isPraktikum) {
-    renderPraktikumEngine(container, q, ansState, isSubmitted);
+    invokeRenderPraktikum(container, q, ansState, isSubmitted);
   } else {
-    renderCBTEngine(container, q, ansState, isSubmitted, () => {
-      // Auto-sync draft selection sebelum submit
+    invokeRenderCBT(container, q, ansState, isSubmitted, () => {
       const draft = readCurrentSelectionFromDOM(q, isPraktikum);
       STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), ...draft };
     });
@@ -743,8 +804,8 @@ function handleSubmitCurrentQuestion() {
   }
 
   const evalResult = isPraktikum
-    ? evaluatePraktikum(q, draft.inputs)
-    : evaluateCBT(q, draft.selected);
+    ? invokeEvaluatePraktikum(q, draft.inputs)
+    : invokeEvaluateCBT(q, draft.selected);
 
   STATE.answers[q.id] = {
     ...STATE.answers[q.id],
