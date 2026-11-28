@@ -7,8 +7,6 @@ import "./firebase-config.js";
 import * as CBTEngine from "./engine-cbt.js";
 import * as PraktikumEngine from "./engine-praktikum.js";
 
-const ADMIN_EMAIL = "s.winanda14@gmail.com";
-
 const STATE = {
   user: null,
   authMode: "guest", // "google" | "guest"
@@ -96,14 +94,6 @@ function invokeEvaluatePraktikum(q, inputs) {
     status: score === 1 ? "correct" : score > 0 ? "partial" : "wrong",
     score
   };
-}
-
-function isCurrentUserAdmin() {
-  return Boolean(
-    STATE.user &&
-    STATE.authMode === "google" &&
-    String(STATE.user.email || "").toLowerCase() === ADMIN_EMAIL
-  );
 }
 
 /* =========================================================
@@ -264,11 +254,6 @@ function renderAuthUI() {
   const userBox = $("authUserBox");
   if (!guestBox || !userBox) return;
 
-  const isAdmin = isCurrentUserAdmin();
-  document.querySelectorAll(".adminOnlyLink").forEach(el => {
-    el.classList.toggle("hidden", !isAdmin);
-  });
-
   if (STATE.user && STATE.authMode === "google") {
     guestBox.classList.add("hidden");
     userBox.classList.remove("hidden");
@@ -315,17 +300,14 @@ function renderModulesGrid() {
   if (!grid) return;
 
   if (STATE.modules.length === 0) {
-    const isAdmin = isCurrentUserAdmin();
     grid.innerHTML = `
       <div class="col-span-full rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-6 text-center">
         <i class="fa-solid fa-folder-open text-3xl text-slate-400 mb-2"></i>
         <p class="font-display font-bold text-base">Belum Ada Modul Soal di Database</p>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-3">
-          ${isAdmin
-            ? "Silakan buka halaman Admin untuk membuat modul dan mengunggah soal pertama Anda."
-            : "Bank soal sedang disiapkan oleh Admin."}
+          Silakan buka halaman Admin untuk membuat modul dan mengunggah soal pertama Anda.
         </p>
-        <a href="admin.html" class="adminOnlyLink ${isAdmin ? "" : "hidden"} inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition">
+        <a href="admin.html" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition">
           <i class="fa-solid fa-plus"></i> Buka Halaman Admin Importer
         </a>
       </div>
@@ -811,12 +793,11 @@ function handleSubmitCurrentQuestion() {
     ...STATE.answers[q.id],
     ...draft,
     submitted: true,
-    status: evalResult.status, // "correct" | "partial" | "wrong"
+    status: evalResult.status,
     score: evalResult.score,
     slotResults: evalResult.slotResults || null
   };
 
-  // Gamification Energy & Streak
   if (STATE.gamification) {
     if (evalResult.status === "correct") {
       STATE.streak++;
@@ -1022,7 +1003,6 @@ function initQuizControls() {
     showConfirm("Selesaikan Latihan", msg, finishQuiz);
   });
 
-  // Keyboard shortcuts
   document.addEventListener("keydown", e => {
     if ($("pageQuiz").classList.contains("hidden")) return;
     if (!$("reportModal").classList.contains("hidden")) return;
@@ -1142,7 +1122,6 @@ async function finishQuiz() {
     `;
   }).join("");
 
-  // Hapus sesi aktif karena sudah selesai
   if (STATE.activeSessionId) {
     const local = getLocalSessions();
     delete local[STATE.activeSessionId];

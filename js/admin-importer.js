@@ -1,11 +1,10 @@
 /* =========================================================
    CBT IRIS — ADMIN IMPORTER & QUESTION MANAGER (js/admin-importer.js)
-   Admin Guard, PDF/JSON/Bulk Parser, Image Upload & CRUD
+   PDF/JSON/Bulk Parser, Image Upload & CRUD
    ========================================================= */
 
 import "./firebase-config.js";
 
-const ADMIN_EMAIL = "s.winanda14@gmail.com";
 const $ = id => document.getElementById(id);
 
 let parsedQueue = [];
@@ -859,28 +858,19 @@ async function loadReportsInbox() {
 }
 
 /* =========================================================
-   BOOTSTRAP WITH STRICT ADMIN EMAIL GUARD
+   BOOTSTRAP
    ========================================================= */
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   initModuleCreator();
   initBulkImporter();
   initPhotoUploader();
   initQuestionManagerControls();
 
-  const { auth, sdk } = window.IrisFirebase;
-  sdk.onAuthStateChanged(auth, async user => {
-    const email = String(user?.email || "").toLowerCase();
-    if (!user || email !== ADMIN_EMAIL) {
-      window.location.replace("index.html");
-      return;
-    }
+  await refreshModulesDropdown();
+  await loadReportsInbox();
 
-    await refreshModulesDropdown();
-    await loadReportsInbox();
-
-    const initialModId = $("manageModuleSelect")?.value;
-    if (initialModId) {
-      await loadSavedQuestionsManager(initialModId);
-    }
-  });
+  const initialModId = $("manageModuleSelect")?.value;
+  if (initialModId) {
+    await loadSavedQuestionsManager(initialModId);
+  }
 });
