@@ -162,12 +162,26 @@ export const IrisDB = {
   },
 
   // 8. Upload Gambar Preparat ke Firebase Storage & Dapatkan URL Publik
-  async uploadPreparatImage(fileBlob, fileName, folder = "preparat") {
-    const cleanName = `${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const storageRef = ref(storage, `${folder}/${cleanName}`);
-    await uploadBytes(storageRef, fileBlob, { contentType: fileBlob.type || "image/webp" });
-    return await getDownloadURL(storageRef);
+  async uploadPreparatImage(fileOrBlob, fileName, folder = "preparat") {
+  const CLOUD_NAME = "sjmtyk3d";
+  const UPLOAD_PRESET = "cbt_iris_preset";
+
+  const formData = new FormData();
+  formData.append("file", fileOrBlob, fileName);
+  formData.append("upload_preset", UPLOAD_PRESET);
+  formData.append("folder", `cbt-iris/${folder}`);
+
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`, {
+    method: "POST",
+    body: formData
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error?.message || "Gagal upload foto ke Cloudinary");
   }
+  const data = await res.json();
+  return data.secure_url;
+}
 };
 
 window.IrisDB = IrisDB;
