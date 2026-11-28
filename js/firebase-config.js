@@ -2,14 +2,14 @@
    CBT IRIS — FIREBASE & CLOUDINARY CONFIGURATION (js/firebase-config.js)
    ========================================================= */
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
   onAuthStateChanged
-} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import {
   getFirestore,
   collection,
@@ -24,15 +24,16 @@ import {
   orderBy,
   writeBatch,
   serverTimestamp
-} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDummyReplaceWithYourExistingApiKeyIfNeeded",
+  apiKey: "AIzaSyD7ODaDCHNj8ve1pjorU3r4mjV3eAm_voA",
   authDomain: "cbt-iris.firebaseapp.com",
   projectId: "cbt-iris",
   storageBucket: "cbt-iris.firebasestorage.app",
-  messagingSenderId: "000000000000",
-  appId: "1:000000000000:web:000000000000"
+  messagingSenderId: "303489545196",
+  appId: "1:303489545196:web:6b5a811622b636ea0206c9",
+  measurementId: "G-4NYZ7HJBFR"
 };
 
 const app = initializeApp(firebaseConfig);
@@ -205,4 +206,4 @@ export const IrisDB = window.IrisDB;
 export { app, auth, db, sdk };
 export default window.IrisDB;
 
-console.info("[CBT Iris] Firebase SDK terhubung ke project:", firebaseConfig.projectId);
+console.info("[CBT Iris] Firebase SDK v13.4.0 terhubung ke project:", firebaseConfig.projectId);
