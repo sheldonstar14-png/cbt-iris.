@@ -1,5 +1,5 @@
 // ============================================================================
-// CBT IRIS — ADMIN IMPORTER, BULK IMAGE WEBP UPLOADER & REPORT MANAGER
+// CBT IRIS — ADMIN IMPORTER, BULK IMAGE WEBP, QUESTION MANAGER & REPORTS
 // ============================================================================
 
 import { IrisDB } from "./firebase-config.js";
@@ -128,7 +128,7 @@ async function handleBulkImageUpload() {
 }
 
 // ============================================================================
-// 2. EKSTRAKSI TEKS DARI FILE PDF DENGAN PEMULIHAN BARIS OTOMATIS
+// 2. EKSTRAKSI TEKS DARI FILE PDF
 // ============================================================================
 
 async function handlePdfFileExtract(event) {
@@ -151,7 +151,6 @@ async function handlePdfFileExtract(event) {
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
 
-      // Gabungkan berdasarkan posisi Y (baris visual PDF) agar baris baru terjaga
       let lastY = null;
       let pageText = "";
       for (const item of textContent.items) {
@@ -166,7 +165,6 @@ async function handlePdfFileExtract(event) {
       rawJoined += "\n" + pageText;
     }
 
-    // Normalisasi penanda soal & bagian kunci agar selalu dimulai di baris baru
     const normalized = rawJoined
       .replace(/\s+(\d{1,3}\.\s+(?=[A-Z]))/g, "\n$1")
       .replace(/\s+(Jawaban yang Benar\s*:)/gi, "\n$1")
@@ -184,7 +182,7 @@ async function handlePdfFileExtract(event) {
 }
 
 // ============================================================================
-// 3. PARSER OTOMATIS SOAL (JSON / FORMAT DIKTAT PDF / FORMAT STANDAR)
+// 3. PARSER OTOMATIS SOAL (JSON / DIKTAT PDF / TEKS STANDAR)
 // ============================================================================
 
 function parseRawInputToQuestions() {
@@ -203,7 +201,7 @@ function parseRawInputToQuestions() {
     return;
   }
 
-  // A. Jika input berupa Array JSON terstruktur langsung
+  // A. Input JSON Langsung
   if (raw.startsWith("[") || raw.startsWith("{")) {
     try {
       const parsed = JSON.parse(raw);
@@ -240,7 +238,7 @@ function parseRawInputToQuestions() {
     }
   }
 
-  // Pastikan nomor soal terpecah meski pengguna mem-paste 1 paragraf panjang
+  // Normalisasi baris baru sebelum nomor soal & bagian kunci
   const preparedText = raw
     .replace(/(^|\s)(\d{1,3}[\.\)]\s+(?=[A-Z]))/g, "\n$2")
     .replace(/\s*(Jawaban yang Benar\s*:)/gi, "\n$1")
@@ -255,18 +253,16 @@ function parseRawInputToQuestions() {
 
   parsedDraftQuestions = blocks.map((block, idx) => {
     const cleanBlock = block.replace(/^\d{1,3}[\.\)]\s*/, "").trim();
-
-    // Deteksi apakah blok memakai format Diktat ("Jawaban yang Benar:" & "Penjelasan Mendetail Setiap Opsi:")
     const isDiktatFormat = /Jawaban yang Benar\s*:/i.test(cleanBlock);
 
     if (engineType === "cbt" && isDiktatFormat) {
       const vignettePart = cleanBlock.split(/Jawaban yang Benar\s*:/i)[0].trim();
 
-      // Ambil kunci jawaban (huruf setelah "Jawaban yang Benar:")
+      // Ambil kunci jawaban (misal "Jawaban yang Benar: c. Efek obat...")
       const ansHeaderMatch = cleanBlock.match(/Jawaban yang Benar\s*:\s*([a-eA-E])[\.\)]/i);
       const answerKey = ansHeaderMatch ? [ansHeaderMatch[1].toUpperCase()] : ["A"];
 
-      // Ekstrak bagian Penjelasan Mendetail Setiap Opsi
+      // Ambil seluruh area mulai dari Penjelasan Mendetail Setiap Opsi hingga Ringkasan Belajar
       const detailSectionMatch = cleanBlock.match(
         /Penjelasan Mendetail Setiap Opsi\s*:([\s\S]*?)(?=Ringkasan Belajar|Mnemonic\s*:|Buzzwords?\s*:|$)/i
       );
@@ -274,40 +270,48 @@ function parseRawInputToQuestions() {
 
       const options = {};
       const optionExplanations = [];
-      const letters = ["a", "b", "c", "d", "e"];
 
-      letters.forEach((letLow, i) => {
-        const nextLet = letters[i + 1];
-        const optRegex = nextLet
-          ? new RegExp(`(?:•|\\n|^)\\s*${letLow}[\\.\\)]\\s*([\\s\\S]*?)(?=(?:•|\\n)\\s*${nextLet}[\\.\\)]\\s|$)`, "i")
-          : new RegExp(`(?:•|\\n|^)\\s*${letLow}[\\.\\)]\\s*([\\s\\S]*)$`, "i");
+      // Tangkap pola fleksibel: [bullet/spasi/awal] a. <teks opsi> (BENAR|SALAH...) <penjelasan opsi>
+      const optItemRegex =
+        /(?:^|[\n•●▪\-])\s*([a-eA-E])[\.\)]\s*([\s\S]*?)\s*\((BENAR|SALAH[^\)]*)\)\s*([\s\S]*?)(?=(?:[\n•●▪\-])\s*[a-eA-E][\.\)]\s|$)/gi;
 
-        const m = detailSection.match(optRegex);
-        if (m) {
-          const fullOptSegment = m[1].replace(/\s+/g, " ").trim();
-          // Pisahkan teks opsi (sebelum "(BENAR)" / "(SALAH)") dengan penjelasan mekanismenya
-          const splitStatus = fullOptSegment.match(/^(.*?)\s*\((BENAR|SALAH[^\)]*)\)\s*(.*)$/i);
-          if (splitStatus) {
-            options[letLow.toUpperCase()] = splitStatus[1].trim();
-            optionExplanations.push(
-              `• ${letLow.toUpperCase()} (${splitStatus[2].toUpperCase()}): ${splitStatus[3].trim()}`
-            );
-          } else {
-            options[letLow.toUpperCase()] = fullOptSegment.slice(0, 120);
-            optionExplanations.push(`• ${letLow.toUpperCase()}: ${fullOptSegment}`);
+      let match;
+      while ((match = optItemRegex.exec(detailSection)) !== null) {
+        const letter = match[1].toUpperCase();
+        const optText = match[2].replace(/\s+/g, " ").trim();
+        const statusLabel = match[3].toUpperCase().trim();
+        const optExplain = match[4].replace(/\s+/g, " ").trim();
+
+        options[letter] = optText;
+        optionExplanations.push(`• ${letter} (${statusLabel}): ${optExplain}`);
+      }
+
+      // Fallback jika tanda kurung (BENAR)/(SALAH) tidak ditemukan pada salah satu opsi
+      if (Object.keys(options).length === 0 && detailSection) {
+        const letters = ["a", "b", "c", "d", "e"];
+        letters.forEach((letLow, i) => {
+          const nextLet = letters[i + 1];
+          const fallbackRe = nextLet
+            ? new RegExp(`(?:^|[\\n•●▪\\-])\\s*${letLow}[\\.\\)]\\s*([\\s\\S]*?)(?=(?:[\\n•●▪\\-])\\s*${nextLet}[\\.\\)]\\s|$)`, "i")
+            : new RegExp(`(?:^|[\\n•●▪\\-])\\s*${letLow}[\\.\\)]\\s*([\\s\\S]*)$`, "i");
+          const fm = detailSection.match(fallbackRe);
+          if (fm) {
+            const seg = fm[1].replace(/\s+/g, " ").trim();
+            options[letLow.toUpperCase()] = seg.split(/[.!?]/)[0].trim();
+            optionExplanations.push(`• ${letLow.toUpperCase()}: ${seg}`);
           }
-        }
-      });
+        });
+      }
 
       // Ekstrak Mnemonic, Buzzwords, & Pitfall
-      const mnemonicMatch = cleanBlock.match(/Mnemonic\s*:\s*([\s\S]*?)(?=•\s*Buzzwords?|Buzzwords?\s*:|•\s*Pitfall|Pitfall\s*:|$)/i);
-      const buzzwordMatch = cleanBlock.match(/Buzzwords?\s*:\s*([\s\S]*?)(?=•\s*Pitfall|Pitfall\s*:|•\s*Mnemonic|$)/i);
+      const mnemonicMatch = cleanBlock.match(/Mnemonic\s*:\s*([\s\S]*?)(?=(?:[•●▪\-]\s*)?Buzzwords?\s*:|(?:[•●▪\-]\s*)?Pitfall\s*:|$)/i);
+      const buzzwordMatch = cleanBlock.match(/Buzzwords?\s*:\s*([\s\S]*?)(?=(?:[•●▪\-]\s*)?Pitfall\s*:|(?:[•●▪\-]\s*)?Mnemonic\s*:|$)/i);
       const pitfallMatch = cleanBlock.match(/Pitfall\s*:\s*([\s\S]*)$/i);
 
-      const mnemonic = mnemonicMatch ? mnemonicMatch[1].replace(/[•\s]+$/, "").trim() : "";
+      const mnemonic = mnemonicMatch ? mnemonicMatch[1].replace(/[•●▪\-\s]+$/, "").trim() : "";
       const buzzwords = buzzwordMatch
         ? buzzwordMatch[1]
-            .replace(/[•\s]+$/, "")
+            .replace(/[•●▪\-\s]+$/, "")
             .split(/[,;|]/)
             .map(s => s.trim())
             .filter(Boolean)
@@ -447,7 +451,7 @@ function parseRawInputToQuestions() {
   });
 
   renderDraftPreviewList();
-  showAdminToast(`Berhasil mem-parse ${parsedDraftQuestions.length} soal! Silakan cek pratinjau sebelum publish.`, "success");
+  showAdminToast(`Berhasil mem-parse ${parsedDraftQuestions.length} soal!`, "success");
 }
 
 function renderDraftPreviewList() {
@@ -465,25 +469,31 @@ function renderDraftPreviewList() {
 
   container.innerHTML = parsedDraftQuestions
     .map((q, idx) => {
-      const keyDisplay =
-        q.engine_type === "praktikum"
-          ? (q.fields || []).map(f => `${f.label}: ${(f.accepted_answers || []).join(" / ")}`).join(" | ")
-          : `Kunci: ${(q.answer_key || []).join(", ")} (${Object.keys(q.options || {}).length} opsi)`;
+      const optEntries = Object.entries(q.options || {});
+      const optPreviewHTML =
+        q.engine_type === "cbt"
+          ? optEntries.length > 0
+            ? `<div class="grid sm:grid-cols-2 gap-1 pt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                 ${optEntries.map(([k, v]) => `<div class="truncate"><b>${k}.</b> ${escapeHTML(v)}</div>`).join("")}
+               </div>`
+            : `<p class="text-[11px] text-rose-500 font-semibold">⚠️ Opsi A–E belum terbaca. Periksa format teks soal ini.</p>`
+          : `<p class="font-semibold text-emerald-700 dark:text-emerald-400">${escapeHTML(
+              (q.fields || []).map(f => `${f.label}: ${(f.accepted_answers || []).join(" / ")}`).join(" | ")
+            )}</p>`;
 
       return `
-        <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-2 text-xs">
+        <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-1.5 text-xs">
           <div class="flex items-center justify-between gap-2">
             <span class="font-display font-bold text-brand-600 dark:text-brand-400">
-              #${idx + 1} · [${q.engine_type.toUpperCase()}] · ${escapeHTML(q.topic)}
+              #${idx + 1} · [${q.engine_type.toUpperCase()}] · ${escapeHTML(q.topic)} · Kunci: ${(q.answer_key || []).join(", ")}
             </span>
             <button type="button" data-remove-draft="${idx}" class="text-rose-500 hover:underline font-semibold">
               Hapus
             </button>
           </div>
-          <p class="text-slate-700 dark:text-slate-200 line-clamp-2 font-medium">${escapeHTML(q.vignette)}</p>
-          ${q.image_url ? `<p class="text-[11px] text-teal-600 dark:text-teal-400 truncate"><i class="fa-regular fa-image mr-1"></i>${escapeHTML(q.image_url)}</p>` : ""}
-          <p class="font-semibold text-emerald-700 dark:text-emerald-400">${escapeHTML(keyDisplay)}</p>
-          <div class="flex flex-wrap gap-2 text-[11px] text-slate-500">
+          <p class="text-slate-800 dark:text-slate-100 font-medium">${escapeHTML(q.vignette)}</p>
+          ${optPreviewHTML}
+          <div class="flex flex-wrap gap-2 text-[11px] text-slate-500 pt-1">
             <span>Pembahasan: ${q.explanation ? "✅" : "⚠️ Kosong"}</span>
             <span>Mnemonic: ${q.mnemonic ? "✅" : "—"}</span>
             <span>Buzzword: ${q.buzzwords?.length ? `✅ (${q.buzzwords.length})` : "—"}</span>
@@ -503,7 +513,7 @@ function renderDraftPreviewList() {
 }
 
 // ============================================================================
-// 4. PUBLISH MASSAL KE CLOUD FIRESTORE (WRITE BATCH PER 400 DOKUMEN)
+// 4. PUBLISH MASSAL KE CLOUD FIRESTORE
 // ============================================================================
 
 async function publishDraftQuestionsToFirestore() {
@@ -532,18 +542,14 @@ async function publishDraftQuestionsToFirestore() {
       await batch.commit();
     }
 
-    const allModuleQs = await IrisDB.fetchQuestionsByModule(moduleId);
-    const uniqueTopics = [...new Set(allModuleQs.map(q => q.topic || "Umum"))];
-    await sdk.updateDoc(sdk.doc(db, "modules", moduleId), {
-      question_count: allModuleQs.length,
-      topics: uniqueTopics
-    });
+    await recalculateModuleStats(moduleId);
 
     showAdminToast(`Sukses! ${parsedDraftQuestions.length} soal telah terbit di database CBT Iris.`, "success");
     parsedDraftQuestions = [];
     document.getElementById("rawImportTextarea").value = "";
     renderDraftPreviewList();
-    await refreshModulesDropdown();
+    await refreshModulesDropdown(moduleId);
+    await loadSavedQuestionsManager(moduleId);
   } catch (err) {
     showAdminToast("Gagal menyimpan ke Firestore: " + err.message, "error");
   } finally {
@@ -552,8 +558,105 @@ async function publishDraftQuestionsToFirestore() {
   }
 }
 
+async function recalculateModuleStats(moduleId) {
+  if (!moduleId) return;
+  const { db, sdk } = window.IrisFirebase;
+  const allModuleQs = await IrisDB.fetchQuestionsByModule(moduleId);
+  const uniqueTopics = [...new Set(allModuleQs.map(q => q.topic || "Umum"))];
+  await sdk.updateDoc(sdk.doc(db, "modules", moduleId), {
+    question_count: allModuleQs.length,
+    topics: uniqueTopics
+  });
+}
+
 // ============================================================================
-// 5. BUAT MODUL BARU (CBT / PRAKTIKUM)
+// 5. KELOLA, EDIT & HAPUS SOAL YANG SUDAH TERSIMPAN DI FIRESTORE
+// ============================================================================
+
+async function loadSavedQuestionsManager(moduleId) {
+  const listEl = document.getElementById("savedQuestionsList");
+  const countEl = document.getElementById("savedQuestionsCount");
+  if (!listEl) return;
+
+  if (!moduleId) {
+    listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Pilih modul untuk melihat dan mengedit soal yang sudah tersimpan.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = `<p class="text-xs text-slate-500 text-center py-6"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Memuat daftar soal tersimpan...</p>`;
+
+  try {
+    const qs = await IrisDB.fetchQuestionsByModule(moduleId);
+    if (countEl) countEl.textContent = `${qs.length} soal tersimpan`;
+
+    if (qs.length === 0) {
+      listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Modul ini belum memiliki soal tersimpan.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = qs
+      .map((q, idx) => {
+        const optCount = Object.keys(q.options || {}).length;
+        const statusText =
+          (q.engine_type || "cbt") === "praktikum"
+            ? `${(q.fields || []).length} kolom praktikum`
+            : `${optCount} opsi · Kunci: ${(q.answer_key || []).join(", ")}`;
+
+        return `
+          <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 flex items-start justify-between gap-3 text-xs">
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-display font-bold text-brand-600 dark:text-brand-400">Soal #${idx + 1}</span>
+                <span class="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-[10px] font-semibold">${escapeHTML(q.topic || "Umum")}</span>
+                <span class="text-[11px] font-semibold ${optCount === 0 && (q.engine_type || "cbt") === "cbt" ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400"}">
+                  ${escapeHTML(statusText)}
+                </span>
+              </div>
+              <p class="text-slate-700 dark:text-slate-200 line-clamp-2">${escapeHTML(q.vignette || "(Tanpa teks pertanyaan)")}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-manage-edit="${escapeHTML(q.id)}"
+                      class="manageEditBtn px-2.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold transition">
+                <i class="fa-solid fa-pen-to-square"></i> Edit
+              </button>
+              <button type="button" data-manage-del="${escapeHTML(q.id)}"
+                      class="manageDelBtn px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold transition">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll(".manageEditBtn").forEach(btn => {
+      btn.addEventListener("click", () => openQuickQuestionEditor(btn.dataset.manageEdit, ""));
+    });
+
+    listEl.querySelectorAll(".manageDelBtn").forEach(btn => {
+      btn.addEventListener("click", () => deleteSavedQuestion(btn.dataset.manageDel, moduleId));
+    });
+  } catch (err) {
+    listEl.innerHTML = `<p class="text-xs text-rose-500">Gagal memuat soal: ${escapeHTML(err.message)}</p>`;
+  }
+}
+
+async function deleteSavedQuestion(questionId, moduleId) {
+  if (!confirm("Hapus soal ini secara permanen dari Firestore?")) return;
+  const { db, sdk } = window.IrisFirebase;
+  try {
+    await sdk.deleteDoc(sdk.doc(db, "questions", questionId));
+    await recalculateModuleStats(moduleId);
+    showAdminToast("Soal berhasil dihapus", "info");
+    await refreshModulesDropdown(moduleId);
+    await loadSavedQuestionsManager(moduleId);
+  } catch (err) {
+    showAdminToast("Gagal menghapus soal: " + err.message, "error");
+  }
+}
+
+// ============================================================================
+// 6. BUAT MODUL BARU & DROPDOWN MODUL
 // ============================================================================
 
 async function handleCreateNewModule(e) {
@@ -588,6 +691,7 @@ async function handleCreateNewModule(e) {
     document.getElementById("newModSubtitle").value = "";
     showAdminToast(`Modul "${title}" berhasil dibuat!`, "success");
     await refreshModulesDropdown(slugId);
+    await loadSavedQuestionsManager(slugId);
   } catch (err) {
     showAdminToast("Gagal membuat modul: " + err.message, "error");
   }
@@ -595,22 +699,30 @@ async function handleCreateNewModule(e) {
 
 async function refreshModulesDropdown(selectId = null) {
   const select = document.getElementById("targetModuleSelect");
+  const manageSelect = document.getElementById("manageModuleSelect");
   if (!select) return;
 
   allModulesCache = await IrisDB.fetchModules();
   if (allModulesCache.length === 0) {
-    select.innerHTML = `<option value="">-- Belum ada modul (Buat di panel kiri) --</option>`;
+    const emptyOpt = `<option value="">-- Belum ada modul (Buat di panel kiri) --</option>`;
+    select.innerHTML = emptyOpt;
+    if (manageSelect) manageSelect.innerHTML = emptyOpt;
     return;
   }
 
-  select.innerHTML = allModulesCache
+  const optionsHTML = allModulesCache
     .map(
       m =>
         `<option value="${escapeHTML(m.id)}">[${(m.engine_type || "cbt").toUpperCase()}] ${escapeHTML(m.title)} (${m.question_count ?? 0} soal)</option>`
     )
     .join("");
 
-  if (selectId) select.value = selectId;
+  select.innerHTML = optionsHTML;
+  if (manageSelect) manageSelect.innerHTML = optionsHTML;
+
+  const chosenId = selectId || allModulesCache[0].id;
+  select.value = chosenId;
+  if (manageSelect) manageSelect.value = chosenId;
   syncEngineSelectorWithModule();
 }
 
@@ -632,7 +744,7 @@ function togglePraktikumPresetVisibility() {
 }
 
 // ============================================================================
-// 6. MANAJEMEN KOTAK MASUK PENGADUAN SOAL & EDIT CEPAT SOAL BERMASALAH
+// 7. KOTAK MASUK PENGADUAN SOAL & MODAL EDITOR SOAL
 // ============================================================================
 
 async function loadReportsInbox() {
@@ -712,13 +824,14 @@ async function openQuickQuestionEditor(questionId, reportId = "") {
   try {
     const snap = await sdk.getDoc(sdk.doc(db, "questions", questionId));
     if (!snap.exists()) {
-      showAdminToast("Dokumen soal tidak ditemukan (mungkin sudah dihapus)", "error");
+      showAdminToast("Dokumen soal tidak ditemukan", "error");
       return;
     }
 
     const q = snap.data();
     document.getElementById("editQId").value = questionId;
     document.getElementById("editQReportId").value = reportId;
+    document.getElementById("editQTopic").value = q.topic || "Umum";
     document.getElementById("editQVignette").value = q.vignette || "";
     document.getElementById("editQImageUrl").value = q.image_url || "";
     document.getElementById("editQExplanation").value = q.explanation || "";
@@ -735,7 +848,12 @@ async function openQuickQuestionEditor(questionId, reportId = "") {
     } else {
       prakBox.classList.add("hidden");
       cbtBox.classList.remove("hidden");
-      document.getElementById("editCbtOptionsJson").value = JSON.stringify(q.options || {}, null, 2);
+      const opts = q.options || {};
+      document.getElementById("editOptA").value = opts.A || "";
+      document.getElementById("editOptB").value = opts.B || "";
+      document.getElementById("editOptC").value = opts.C || "";
+      document.getElementById("editOptD").value = opts.D || "";
+      document.getElementById("editOptE").value = opts.E || "";
       document.getElementById("editCbtAnswerKey").value = (q.answer_key || []).join(", ");
     }
 
@@ -762,6 +880,7 @@ async function handleSaveEditedQuestion() {
     }
 
     const updatePayload = {
+      topic: document.getElementById("editQTopic").value.trim() || "Umum",
       vignette: document.getElementById("editQVignette").value.trim(),
       image_url: imageUrl,
       explanation: document.getElementById("editQExplanation").value.trim(),
@@ -777,7 +896,12 @@ async function handleSaveEditedQuestion() {
     if (isPrakVisible) {
       updatePayload.fields = JSON.parse(document.getElementById("editPrakJson").value);
     } else {
-      updatePayload.options = JSON.parse(document.getElementById("editCbtOptionsJson").value);
+      const options = {};
+      ["A", "B", "C", "D", "E"].forEach(letKey => {
+        const val = document.getElementById(`editOpt${letKey}`)?.value.trim();
+        if (val) options[letKey] = val;
+      });
+      updatePayload.options = options;
       updatePayload.answer_key = document
         .getElementById("editCbtAnswerKey")
         .value.toUpperCase()
@@ -794,7 +918,13 @@ async function handleSaveEditedQuestion() {
     const modal = document.getElementById("quickEditModal");
     modal.classList.add("hidden");
     modal.classList.remove("flex");
-    showAdminToast("Soal berhasil diperbarui & laporan ditandai selesai!", "success");
+    showAdminToast("Perubahan soal berhasil disimpan!", "success");
+
+    const activeManageMod = document.getElementById("manageModuleSelect")?.value;
+    if (activeManageMod) {
+      await recalculateModuleStats(activeManageMod);
+      await loadSavedQuestionsManager(activeManageMod);
+    }
     await loadReportsInbox();
   } catch (err) {
     showAdminToast("Gagal menyimpan perubahan soal: " + err.message, "error");
@@ -816,8 +946,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   await refreshModulesDropdown();
   await loadReportsInbox();
 
+  const initialModId = document.getElementById("manageModuleSelect")?.value;
+  if (initialModId) await loadSavedQuestionsManager(initialModId);
+
   document.getElementById("createModuleForm")?.addEventListener("submit", handleCreateNewModule);
   document.getElementById("targetModuleSelect")?.addEventListener("change", syncEngineSelectorWithModule);
+  document.getElementById("manageModuleSelect")?.addEventListener("change", e => {
+    loadSavedQuestionsManager(e.target.value);
+  });
   document.getElementById("importEngineType")?.addEventListener("change", togglePraktikumPresetVisibility);
 
   document.getElementById("pdfUploadInput")?.addEventListener("change", handlePdfFileExtract);
