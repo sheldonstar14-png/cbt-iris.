@@ -4,8 +4,10 @@
    ========================================================= */
 
 import "./firebase-config.js";
-import * as CBTEngine from "./engine-cbt.js";
-import * as PraktikumEngine from "./engine-praktikum.js";
+import { renderCBTEngine, evaluateCBT } from "./engine-cbt.js";
+import { renderPraktikumEngine, evaluatePraktikum } from "./engine-praktikum.js";
+
+const ADMIN_EMAIL = "s.winanda14@gmail.com";
 
 const STATE = {
   user: null,
@@ -34,66 +36,12 @@ const STATE = {
 
 const $ = id => document.getElementById(id);
 
-/* =========================================================
-   ENGINE COMPATIBILITY ADAPTERS
-   ========================================================= */
-function invokeRenderCBT(container, q, ansState, isSubmitted, onDraftChange) {
-  const fn = CBTEngine.renderCBTEngine || CBTEngine.renderCBT || window.renderCBTEngine || window.renderCBT;
-  if (typeof fn === "function") {
-    fn(container, q, ansState, isSubmitted, onDraftChange);
-  }
-}
-
-function invokeEvaluateCBT(q, selectedKeys) {
-  const fn = CBTEngine.evaluateCBT || CBTEngine.gradeCBTAnswer || CBTEngine.gradeCBT || window.evaluateCBT || window.gradeCBTAnswer;
-  if (typeof fn === "function") {
-    const res = fn(q, selectedKeys);
-    if (res && typeof res === "object") return res;
-  }
-  const rawKeys = Array.isArray(q.correctAnswers) ? q.correctAnswers : [q.correctAnswer].filter(Boolean);
-  const expected = new Set(rawKeys.map(k => String(k).trim().toUpperCase()));
-  const chosen = new Set((selectedKeys || []).map(k => String(k).trim().toUpperCase()));
-  let hits = 0;
-  chosen.forEach(k => { if (expected.has(k)) hits++; });
-  const wrongPicks = chosen.size - hits;
-  if (expected.size > 0 && hits === expected.size && wrongPicks === 0) {
-    return { status: "correct", score: 1 };
-  }
-  if (hits > 0) {
-    const ratio = Math.max(0, (hits - wrongPicks * 0.5) / expected.size);
-    return { status: ratio > 0 ? "partial" : "wrong", score: ratio };
-  }
-  return { status: "wrong", score: 0 };
-}
-
-function invokeRenderPraktikum(container, q, ansState, isSubmitted) {
-  const fn = PraktikumEngine.renderPraktikumEngine || PraktikumEngine.renderPraktikum || window.renderPraktikumEngine || window.renderPraktikum;
-  if (typeof fn === "function") {
-    fn(container, q, ansState, isSubmitted);
-  }
-}
-
-function invokeEvaluatePraktikum(q, inputs) {
-  const fn = PraktikumEngine.evaluatePraktikum || PraktikumEngine.gradePraktikumAnswer || PraktikumEngine.gradePraktikum || window.evaluatePraktikum || window.gradePraktikumAnswer;
-  if (typeof fn === "function") {
-    const res = fn(q, inputs);
-    if (res && typeof res === "object") return res;
-  }
-  const slots = Array.isArray(q.praktikumSlots) ? q.praktikumSlots : [];
-  if (slots.length === 0) return { status: "wrong", score: 0 };
-  let matched = 0;
-  slots.forEach((slot, i) => {
-    const userVal = String((inputs || [])[i] || "").trim().toLowerCase();
-    const accepted = (slot.acceptedAnswers || []).map(a => String(a).trim().toLowerCase());
-    if (userVal && accepted.some(ans => userVal === ans || (ans.length >= 4 && userVal.includes(ans)))) {
-      matched++;
-    }
-  });
-  const score = matched / slots.length;
-  return {
-    status: score === 1 ? "correct" : score > 0 ? "partial" : "wrong",
-    score
-  };
+function isCurrentUserAdmin() {
+  return Boolean(
+    STATE.user &&
+    STATE.authMode === "google" &&
+    String(STATE.user.email || "").toLowerCase() === ADMIN_EMAIL
+  );
 }
 
 /* =========================================================
@@ -254,6 +202,11 @@ function renderAuthUI() {
   const userBox = $("authUserBox");
   if (!guestBox || !userBox) return;
 
+  const isAdmin = isCurrentUserAdmin();
+  document.querySelectorAll(".adminOnlyLink").forEach(el => {
+    el.classList.toggle("hidden", !isAdmin);
+  });
+
   if (STATE.user && STATE.authMode === "google") {
     guestBox.classList.add("hidden");
     userBox.classList.remove("hidden");
@@ -300,14 +253,17 @@ function renderModulesGrid() {
   if (!grid) return;
 
   if (STATE.modules.length === 0) {
+    const isAdmin = isCurrentUserAdmin();
     grid.innerHTML = `
       <div class="col-span-full rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-6 text-center">
         <i class="fa-solid fa-folder-open text-3xl text-slate-400 mb-2"></i>
         <p class="font-display font-bold text-base">Belum Ada Modul Soal di Database</p>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-3">
-          Silakan buka halaman Admin untuk membuat modul dan mengunggah soal pertama Anda.
+          ${isAdmin
+            ? "Silakan buka halaman Admin untuk membuat modul dan mengunggah soal pertama Anda."
+            : "Bank soal sedang disiapkan oleh Admin."}
         </p>
-        <a href="admin.html" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition">
+        <a href="admin.html" class="adminOnlyLink ${isAdmin ? "" : "hidden"} inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition">
           <i class="fa-solid fa-plus"></i> Buka Halaman Admin Importer
         </a>
       </div>
@@ -726,12 +682,13 @@ function renderQuestion() {
   $("hintBtn").classList.toggle("hidden", !q.hint);
   if (q.hint) $("hintText").textContent = q.hint;
 
-  // Render Dual Engine via Compatibility Adapters
+  // Render Dual Engine
   const container = $("engineContainer");
   if (isPraktikum) {
-    invokeRenderPraktikum(container, q, ansState, isSubmitted);
+    renderPraktikumEngine(container, q, ansState, isSubmitted);
   } else {
-    invokeRenderCBT(container, q, ansState, isSubmitted, () => {
+    renderCBTEngine(container, q, ansState, isSubmitted, () => {
+      // Auto-sync draft selection sebelum submit
       const draft = readCurrentSelectionFromDOM(q, isPraktikum);
       STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), ...draft };
     });
@@ -786,18 +743,19 @@ function handleSubmitCurrentQuestion() {
   }
 
   const evalResult = isPraktikum
-    ? invokeEvaluatePraktikum(q, draft.inputs)
-    : invokeEvaluateCBT(q, draft.selected);
+    ? evaluatePraktikum(q, draft.inputs)
+    : evaluateCBT(q, draft.selected);
 
   STATE.answers[q.id] = {
     ...STATE.answers[q.id],
     ...draft,
     submitted: true,
-    status: evalResult.status,
+    status: evalResult.status, // "correct" | "partial" | "wrong"
     score: evalResult.score,
     slotResults: evalResult.slotResults || null
   };
 
+  // Gamification Energy & Streak
   if (STATE.gamification) {
     if (evalResult.status === "correct") {
       STATE.streak++;
@@ -1003,6 +961,7 @@ function initQuizControls() {
     showConfirm("Selesaikan Latihan", msg, finishQuiz);
   });
 
+  // Keyboard shortcuts
   document.addEventListener("keydown", e => {
     if ($("pageQuiz").classList.contains("hidden")) return;
     if (!$("reportModal").classList.contains("hidden")) return;
@@ -1122,6 +1081,7 @@ async function finishQuiz() {
     `;
   }).join("");
 
+  // Hapus sesi aktif karena sudah selesai
   if (STATE.activeSessionId) {
     const local = getLocalSessions();
     delete local[STATE.activeSessionId];
