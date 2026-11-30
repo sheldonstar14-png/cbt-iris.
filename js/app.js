@@ -12,14 +12,18 @@ import {
   evaluateCBT,
   renderCBTEngine,
   buildStructuredExplanationHTML,
-  bindImageFallbacks
+  bindImageFallbacks,
+  getNote
 } from "./engine-cbt.js";
+import { SITE_CONFIG } from "./site-config.js";
+import { cacheGet, cacheSet, isCacheFresh } from "./cache.js";
 import { renderPraktikumEngine, evaluatePraktikum, getPraktikumSlots, collectPraktikumInputs } from "./engine-praktikum.js";
-
-const ADMIN_EMAIL = "s.winanda14@gmail.com";
 
 const STATE = {
   user: null,
+  role: null, // owner | admin | contributor | null (dibaca dari Firestore, bukan hardcoded)
+  searchTerm: "",
+  publicSettings: {},
   authMode: "guest", // "google" | "guest"
   modules: [],
   selectedModuleId: null,
@@ -48,13 +52,9 @@ const $ = id => document.getElementById(id);
 let selectToken = 0;
 let modulesPromise = null;
 
+// Tautan panel muncul untuk semua anggota tim (owner/admin/kontributor); izin sebenarnya dijaga firestore.rules
 function isCurrentUserAdmin() {
-  return Boolean(
-    STATE.user &&
-      STATE.authMode === "google" &&
-      STATE.user.emailVerified !== false &&
-      String(STATE.user.email || "").toLowerCase() === ADMIN_EMAIL
-  );
+  return Boolean(STATE.user && STATE.authMode === "google" && STATE.role);
 }
 
 const currentQ = () => STATE.quizQuestions[STATE.idx];
@@ -211,7 +211,13 @@ function initAuth() {
   sdk.onAuthStateChanged(auth, async user => {
     STATE.user = user || null;
     STATE.authMode = user ? "google" : "guest";
+    STATE.role = null;
     renderAuthUI();
+    if (user) {
+      const r = await window.IrisDB.getRole(user.email);
+      STATE.role = r?.role || null;
+      renderAuthUI();
+    }
     if (STATE.modules.length === 0) await ensureModules();
     else renderModulesGrid();
     await renderSavedSessionsList();
@@ -262,7 +268,10 @@ async function loadModulesFromFirestore() {
     </div>`;
 
   try {
-    STATE.modules = await window.IrisDB.fetchModules();
+    const [mods, pub] = await Promise.all([window.IrisDB.fetchModules(), window.IrisDB.getPublicSettings()]);
+    STATE.modules = mods.filter(m => (m.status || "active") === "active"); // arsip & draf disembunyikan
+    STATE.publicSettings = pub || {};
+    applyPublicSettings();
     renderModulesGrid();
   } catch (err) {
     console.error("Gagal memuat modul:", err);
@@ -271,6 +280,21 @@ async function loadModulesFromFirestore() {
         <p class="font-bold">Gagal terhubung ke Cloud Firestore</p>
         <p class="mt-1">${escapeHTML(err.message || "Periksa koneksi internet atau aturan Firestore Rules.")}</p>
       </div>`;
+  }
+}
+
+function applyPublicSettings() {
+  const name = STATE.publicSettings.siteName || SITE_CONFIG.defaultSiteName;
+  document.title = name;
+  ["siteNameHeader", "siteNameCover"].forEach(id => {
+    if ($(id)) $(id).textContent = name;
+  });
+  const ann = STATE.publicSettings.announcement;
+  const bar = $("announcementBar");
+  if (bar) {
+    const show = Boolean(ann?.enabled && ann?.text);
+    bar.classList.toggle("hidden", !show);
+    if (show) bar.textContent = ann.text;
   }
 }
 
@@ -333,6 +357,16 @@ function renderModulesGrid() {
   }
 }
 
+// Soal disimpan di IndexedDB per modul; dipakai ulang selama versi modul tidak berubah (hemat pembacaan Firestore)
+async function loadQuestionsCached(mod) {
+  const key = `questions:${mod.id}`;
+  const cached = await cacheGet(key);
+  if (isCacheFresh(cached, mod)) return cached.questions;
+  const questions = await window.IrisDB.fetchQuestionsByModule(mod.id);
+  cacheSet(key, { version: mod.version ?? null, savedAt: Date.now(), questions });
+  return questions;
+}
+
 async function selectModule(moduleId) {
   const token = ++selectToken;
   STATE.selectedModuleId = moduleId;
@@ -344,12 +378,12 @@ async function selectModule(moduleId) {
   box.innerHTML = `<div class="py-4 text-center text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Mengambil soal...</div>`;
 
   try {
-    const questions = await window.IrisDB.fetchQuestionsByModule(moduleId);
+    const questions = await loadQuestionsCached(STATE.selectedModule);
     if (token !== selectToken) return; // user keburu pindah modul
     STATE.allQuestions = questions;
 
     const topicMap = new Map();
-    questions.forEach(q => {
+    questions.filter(q => !q.archived).forEach(q => {
       const t = (q.topic || "Umum").trim();
       topicMap.set(t, (topicMap.get(t) || 0) + 1);
     });
@@ -391,12 +425,17 @@ async function selectModule(moduleId) {
 }
 
 function filteredQuestions() {
-  return STATE.allQuestions.filter(q => STATE.selectedTopics.has((q.topic || "Umum").trim()));
+  const term = STATE.searchTerm.trim().toLowerCase();
+  return STATE.allQuestions.filter(q => {
+    if (q.archived) return false;
+    if (!STATE.selectedTopics.has((q.topic || "Umum").trim())) return false;
+    return !term || `${getQuestionText(q)} ${q.topic || ""}`.toLowerCase().includes(term);
+  });
 }
 
 function updateSelectedCount() {
   $("selectedCount").textContent = filteredQuestions().length;
-  $("selectedCountLabel").textContent = `dari ${STATE.allQuestions.length} soal tersedia`;
+  $("selectedCountLabel").textContent = `dari ${STATE.allQuestions.filter(q => !q.archived).length} soal tersedia`;
 }
 
 /* =========================================================
@@ -1242,21 +1281,21 @@ function initModals() {
 
   $("cheatSheetBtn")?.addEventListener("click", () => {
     const content = $("cheatContent");
-    const items = STATE.allQuestions.filter(q => q.mnemonic || q.buzzword || q.buzzwords);
+    const items = STATE.allQuestions.filter(q => !q.archived && (q.mnemonic || getNote(q)));
     $("cheatTitle").innerHTML = `<i class="fa-solid fa-bolt"></i> Cheat Sheet (${escapeHTML(STATE.selectedModule?.title || "Modul")})`;
 
     if (items.length === 0) {
-      content.innerHTML = `<p class="text-xs text-slate-500 text-center py-8">Belum ada catatan mnemonic atau buzzword pada modul ini.</p>`;
+      content.innerHTML = `<p class="text-xs text-slate-500 text-center py-8">Belum ada mnemonic atau catatan pada modul ini.</p>`;
     } else {
       content.innerHTML = items
         .map((q, i) => {
-          const bw = Array.isArray(q.buzzwords) ? q.buzzwords.join(", ") : q.buzzword || q.buzzwords || "";
+          const bw = getNote(q);
           return `
             <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-1.5">
               <p class="text-[11px] font-bold text-brand-600 dark:text-brand-400">#${i + 1} • ${escapeHTML(q.topic || "Umum")}</p>
               <p class="text-xs font-semibold">${escapeHTML(getQuestionText(q))}</p>
               ${q.mnemonic ? `<p class="text-xs text-amber-700 dark:text-amber-300"><b>Mnemonic:</b> ${escapeHTML(q.mnemonic)}</p>` : ""}
-              ${bw ? `<p class="text-xs text-brand-700 dark:text-brand-300"><b>Buzzword:</b> ${escapeHTML(bw)}</p>` : ""}
+              ${bw ? `<p class="text-xs text-brand-700 dark:text-brand-300 whitespace-pre-line"><b>Catatan:</b> ${escapeHTML(bw)}</p>` : ""}
             </div>`;
         })
         .join("");
@@ -1278,6 +1317,10 @@ function boot() {
   initQuizControls();
   initResultControls();
   initModals();
+  $("questionSearchInput")?.addEventListener("input", e => {
+    STATE.searchTerm = e.target.value || "";
+    updateSelectedCount();
+  });
   ensureModules();
 }
 

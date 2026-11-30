@@ -1,6 +1,6 @@
 // ============================================================================
 // CBT IRIS — ENGINE PRAKTIKUM (FOTO PREPARAT + ISIAN 1..N KOLOM + PENILAIAN)
-// Skema slot (hasil admin-importer):
+// Skema slot (hasil parser):
 //   praktikumSlots: [{ label, acceptedAnswers:[...], matchMode:"strict"|"keyword" }]
 // Fallback: fields[].accepted_answers (skema lama) atau acceptedAnswers tunggal.
 // ============================================================================

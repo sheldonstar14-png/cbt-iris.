@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Setup Awal — CBT Iris</title>
+  <meta name="robots" content="noindex" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+</head>
+<body class="bg-slate-100 min-h-screen flex items-center justify-center p-6 text-slate-800">
+  <div class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 max-w-md w-full space-y-4 text-center">
+    <div class="w-14 h-14 mx-auto rounded-2xl bg-blue-600 flex items-center justify-center text-white text-2xl"><i class="fa-solid fa-key"></i></div>
+    <h1 class="font-bold text-lg">Setup Awal</h1>
+    <p id="msg" class="text-sm text-slate-600">Memeriksa status situs…</p>
+    <button id="loginBtn" class="hidden w-full py-2.5 rounded-xl bg-blue-600 text-white font-bold text-sm"><i class="fa-brands fa-google"></i> Masuk dengan Google</button>
+    <button id="claimBtn" class="hidden w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm">Jadikan saya Owner</button>
+    <a id="nextLink" href="admin.html" class="hidden block w-full py-2.5 rounded-xl bg-blue-600 text-white font-bold text-sm">Buka Panel Pengelola</a>
+  </div>
+  <script type="module" src="js/setup.js"></script>
+</body>
+</html>

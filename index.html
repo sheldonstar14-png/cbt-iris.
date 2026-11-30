@@ -59,6 +59,7 @@
   </div>
 
   <!-- HEADER UTAMA -->
+  <div id="announcementBar" class="hidden bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-100 text-xs font-semibold text-center px-3 py-2 border-b border-amber-200 dark:border-amber-800"></div>
   <header id="appHeader" class="sticky top-0 z-40 glass border-b border-slate-200 dark:border-slate-800 shadow-sm">
     <div class="max-w-6xl mx-auto px-3 sm:px-5 py-3 flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 min-w-0">
@@ -66,7 +67,7 @@
           <i class="fa-solid fa-eye text-base"></i>
         </div>
         <div class="min-w-0">
-          <h1 class="font-display font-bold text-sm sm:text-base leading-tight truncate">CBT Iris</h1>
+          <h1 id="siteNameHeader" class="font-display font-bold text-sm sm:text-base leading-tight truncate">CBT Iris</h1>
           <p class="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight truncate">Dual-Engine · CBT & Praktikum</p>
         </div>
       </div>
@@ -106,7 +107,7 @@
                 <i class="fa-solid fa-graduation-cap text-xl"></i>
                 <span class="text-xs font-semibold tracking-widest uppercase opacity-90">Platform Evaluasi Terpadu</span>
               </div>
-              <h2 class="font-display text-2xl sm:text-4xl font-extrabold leading-tight">CBT Iris</h2>
+              <h2 id="siteNameCover" class="font-display text-2xl sm:text-4xl font-extrabold leading-tight">CBT Iris</h2>
               <p class="mt-1.5 text-xs sm:text-sm opacity-90 max-w-xl">
                 Latihan soal CBT (Pilihan Tunggal, Ganda & Bergambar) serta Identifikasi Praktikum dinamis berbasis Cloud Firestore.
               </p>
@@ -224,6 +225,8 @@
                 <i class="fa-solid fa-filter text-medi-500"></i> 3. Filter Topik
               </h3>
               <p id="topicHint" class="text-[11px] text-slate-500 dark:text-slate-400 mb-3 italic">Pilih modul terlebih dahulu...</p>
+              <input id="questionSearchInput" type="search" placeholder="Cari kata di soal…"
+                     class="mb-3 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
               <div class="flex gap-2 mb-3">
                 <button id="selectAllTopics" type="button"
                         class="text-xs font-semibold px-2.5 py-1 rounded-md bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 hover:bg-brand-200 transition">

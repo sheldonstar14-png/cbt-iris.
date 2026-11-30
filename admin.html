@@ -3,341 +3,253 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Admin Importer & Manajemen Soal — CBT Iris</title>
+  <title>Panel Pengelola — CBT Iris</title>
   <meta name="robots" content="noindex" />
-
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'sans-serif'],
-            display: ['Poppins', 'sans-serif']
-          },
-          colors: {
-            brand: {
-              50: '#eff6ff',
-              100: '#dbeafe',
-              500: '#3b82f6',
-              600: '#2563eb',
-              700: '#1d4ed8'
-            },
-            medi: {
-              50: '#f0fdfa',
-              100: '#ccfbf1',
-              500: '#14b8a6',
-              600: '#0d9488',
-              700: '#0f766e'
-            }
-          }
-        }
-      }
+      theme: { extend: {
+        fontFamily: { sans: ['Inter', 'sans-serif'], display: ['Poppins', 'sans-serif'] },
+        colors: { brand: { 50: '#eff6ff', 100: '#dbeafe', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8' } }
+      } }
     };
   </script>
-
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <link rel="stylesheet" href="css/style.css" />
-
-  <!-- PDF.js & Mammoth (DOCX) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script>
-    if (window.pdfjsLib) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    }
+    if (window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+  <style>
+    .tab-btn.active { background:#2563eb; color:#fff; }
+    .inp { width:100%; border-radius:.75rem; border:1px solid #cbd5e1; background:#fff; padding:.5rem .75rem; font-size:.8rem; }
+    .dark .inp { background:#1e293b; border-color:#334155; color:#f1f5f9; }
+    .card { background:#fff; border:1px solid #e2e8f0; border-radius:1rem; padding:1.25rem; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+    .dark .card { background:#0f172a; border-color:#1e293b; }
+    .btn { padding:.45rem .8rem; border-radius:.75rem; font-weight:700; font-size:.75rem; transition:.15s; }
+    .btn-p { background:#2563eb; color:#fff; } .btn-p:hover { background:#1d4ed8; }
+    .btn-g { background:#e2e8f0; color:#334155; } .btn-g:hover { background:#cbd5e1; }
+    .btn-r { background:#e11d48; color:#fff; } .btn-r:hover { background:#be123c; }
+    .btn-ok { background:#059669; color:#fff; } .btn-ok:hover { background:#047857; }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+  </style>
 </head>
 
-<body class="invisible bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen antialiased">
-
+<body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen antialiased">
   <div id="adminToastBox" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none"></div>
 
-  <!-- Header Admin -->
-  <header class="sticky top-0 z-40 glass border-b border-slate-200 dark:border-slate-800 shadow-sm">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-600 to-teal-500 flex items-center justify-center text-white shadow">
-          <i class="fa-solid fa-toolbox"></i>
-        </div>
+  <!-- ============ GERBANG LOGIN / AKSES ============ -->
+  <div id="gate" class="min-h-screen flex items-center justify-center p-6">
+    <div class="card max-w-sm w-full text-center space-y-3">
+      <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-brand-600 to-teal-500 flex items-center justify-center text-white text-2xl"><i class="fa-solid fa-toolbox"></i></div>
+      <h1 class="font-display font-bold text-lg" id="gateTitle">Panel Pengelola</h1>
+      <p class="text-xs text-slate-500" id="gateMsg">Memeriksa akses…</p>
+      <button id="gateLoginBtn" class="btn btn-p w-full hidden"><i class="fa-brands fa-google"></i> Masuk dengan Google</button>
+      <button id="gateLogoutBtn" class="btn btn-g w-full hidden">Ganti Akun</button>
+      <a href="index.html" class="block text-xs text-brand-600 font-semibold">← Kembali ke web latihan</a>
+    </div>
+  </div>
+
+  <!-- ============ PANEL ============ -->
+  <div id="panel" class="hidden">
+    <header class="sticky top-0 z-40 glass border-b border-slate-200 dark:border-slate-800 shadow-sm">
+      <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 class="font-display font-bold text-sm sm:text-base">Admin Panel — CBT Iris</h1>
-          <p class="text-[11px] text-slate-500">Upload Batch Soal, Kelola & Edit Soal Tersimpan, Foto Preparat & Pengaduan</p>
+          <h1 class="font-display font-bold text-sm sm:text-base" id="panelSiteName">Panel Pengelola</h1>
+          <p class="text-[11px] text-slate-500"><span id="panelWho"></span> · <span id="panelRole" class="font-bold"></span></p>
         </div>
+        <nav class="flex gap-1 flex-wrap" id="tabNav">
+          <button class="tab-btn btn btn-g" data-tab="soal"><i class="fa-solid fa-file-import"></i> Soal</button>
+          <button class="tab-btn btn btn-g" data-tab="usulan"><i class="fa-solid fa-inbox"></i> <span id="usulanLabel">Usulan</span> <span id="usulanBadge" class="hidden ml-1 bg-rose-500 text-white rounded-full px-1.5 text-[10px]"></span></button>
+          <button class="tab-btn btn btn-g" data-tab="laporan" data-admin><i class="fa-solid fa-flag"></i> Laporan <span id="laporanBadge" class="hidden ml-1 bg-rose-500 text-white rounded-full px-1.5 text-[10px]"></span></button>
+          <button class="tab-btn btn btn-g" data-tab="tim" data-admin><i class="fa-solid fa-gear"></i> Tim &amp; Pengaturan</button>
+          <a href="index.html" class="btn btn-p"><i class="fa-solid fa-arrow-left"></i> Web Latihan</a>
+          <button id="logoutBtn" class="btn btn-g" title="Keluar"><i class="fa-solid fa-right-from-bracket"></i></button>
+        </nav>
       </div>
+    </header>
 
-      <a href="index.html"
-         class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-display font-bold text-xs flex items-center gap-1.5 shadow transition">
-        <i class="fa-solid fa-arrow-left"></i> Kembali ke Web Latihan
-      </a>
-    </div>
-  </header>
+    <main class="max-w-7xl mx-auto px-4 py-6">
 
-  <main class="max-w-7xl mx-auto px-4 py-6 grid lg:grid-cols-12 gap-6">
+      <!-- ===== TAB SOAL ===== -->
+      <section id="tab-soal" class="tab hidden space-y-6">
+        <div class="grid lg:grid-cols-12 gap-6">
 
-    <!-- KOLOM KIRI (4/12): BUAT MODUL, UPLOAD GAMBAR & PENGADUAN -->
-    <div class="lg:col-span-4 space-y-6">
-
-      <!-- 1. Buat Modul Baru -->
-      <section class="bg-white dark:bg-slate-900 rounded-2xl shadow-md border border-slate-200 dark:border-slate-800 p-5">
-        <h2 class="font-display font-bold text-base flex items-center gap-2 mb-3">
-          <i class="fa-solid fa-folder-plus text-brand-500"></i> 1. Buat Modul Baru
-        </h2>
-        <form id="createModuleForm" class="space-y-3 text-xs sm:text-sm">
-          <div>
-            <label class="font-semibold text-slate-600 dark:text-slate-300">Nama Modul / Blok</label>
-            <input type="text" id="newModTitle" placeholder="Contoh: UTB Farmakologi / Praktikum PA"
-                   class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" required />
-          </div>
-          <div>
-            <label class="font-semibold text-slate-600 dark:text-slate-300">Subjudul Singkat</label>
-            <input type="text" id="newModSubtitle" placeholder="Contoh: Semester 3 · Blok Kardiovaskular"
-                   class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
-          </div>
-          <div>
-            <label class="font-semibold text-slate-600 dark:text-slate-300">Tipe Sistem Soal (Engine)</label>
-            <select id="newModEngine" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2">
-              <option value="cbt">CBT (Pilihan Tunggal & Ganda)</option>
-              <option value="praktikum">Praktikum (Gambar Preparat + Isian Dinamis)</option>
-            </select>
-          </div>
-          <button id="createModuleBtn" type="submit"
-                  class="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-display font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-1.5">
-            <i class="fa-solid fa-plus"></i> Simpan Modul ke Firestore
-          </button>
-        </form>
-      </section>
-
-      <!-- 2. Bulk Image Uploader -->
-      <section class="bg-white dark:bg-slate-900 rounded-2xl shadow-md border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-        <h2 class="font-display font-bold text-base flex items-center gap-2">
-          <i class="fa-solid fa-images text-teal-500"></i> 2. Upload Gambar Soal
-        </h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400">
-          Untuk soal CBT maupun Praktikum. Pilih satu atau banyak gambar, lalu salin URL-nya ke kolom Gambar di draf soal (atau upload langsung per soal di pratinjau). Maks. 10 MB per file.
-        </p>
-        <input type="file" id="bulkImageInput" accept="image/*" multiple
-               class="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:font-semibold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100" />
-        <button id="uploadImagesBtn" type="button"
-                class="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-display font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-2">
-          <i class="fa-solid fa-cloud-arrow-up"></i> Upload Foto Sekarang
-        </button>
-        <div id="uploadedImagesList" class="space-y-2 max-h-56 overflow-y-auto pt-1"></div>
-      </section>
-
-      <!-- 3. Kotak Masuk Pengaduan Soal -->
-      <section class="bg-white dark:bg-slate-900 rounded-2xl shadow-md border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="font-display font-bold text-base flex items-center gap-2">
-            <i class="fa-solid fa-triangle-exclamation text-rose-500"></i> 3. Pengaduan Soal
-          </h2>
-          <div class="flex items-center gap-1.5">
-            <span id="openReportsBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">0 Aktif</span>
-            <button id="refreshReportsBtn" type="button" class="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 flex items-center justify-center text-xs">
-              <i class="fa-solid fa-rotate"></i>
-            </button>
-          </div>
-        </div>
-        <div id="reportsListContainer" class="space-y-2.5 max-h-80 overflow-y-auto pr-1"></div>
-      </section>
-
-    </div>
-
-    <!-- KOLOM KANAN (8/12): IMPORT BATCH SOAL & KELOLA/EDIT SOAL TERSIMPAN -->
-    <div class="lg:col-span-8 space-y-6">
-
-      <!-- Panel Import Batch -->
-      <section class="bg-white dark:bg-slate-900 rounded-2xl shadow-md border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <h2 class="font-display font-bold text-lg flex items-center gap-2">
-            <i class="fa-solid fa-wand-magic-sparkles text-brand-500"></i> Import Batch Soal Otomatis
-          </h2>
-          <span id="draftCountBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300">
-            0 soal siap publish
-          </span>
-        </div>
-
-        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          <div class="sm:col-span-2">
-            <label class="font-bold text-slate-500 uppercase">Modul Tujuan</label>
-            <select id="targetModuleSelect" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold"></select>
-          </div>
-          <div>
-            <label class="font-bold text-slate-500 uppercase">Topik Default</label>
-            <input type="text" id="defaultTopicInput" placeholder="Misal: A. Otonom"
-                   class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
-          </div>
-          <div>
-            <label class="font-bold text-slate-500 uppercase">Tipe Format</label>
-            <select id="importEngineType" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 font-semibold">
-              <option value="cbt">CBT (A–E)</option>
-              <option value="praktikum">Praktikum</option>
-            </select>
-          </div>
-        </div>
-
-        <div id="prakPresetWrap" class="hidden rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 p-3 flex items-center justify-between flex-wrap gap-2 text-xs">
-          <span class="font-semibold text-teal-800 dark:text-teal-200">
-            <i class="fa-solid fa-table-columns mr-1"></i> Preset Kolom Isian Praktikum:
-          </span>
-          <select id="prakFieldPreset" class="rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-semibold">
-            <option value="3col">3 Kolom (Spesies, Stadium, Karakteristik)</option>
-            <option value="1col">1 Kolom (Identifikasi Tunggal / Struktur)</option>
-          </select>
-        </div>
-
-        <div class="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-4 bg-slate-50 dark:bg-slate-800/40">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <div>
-              <p class="font-display font-bold text-xs sm:text-sm">Unggah File PDF / DOCX / JSON / TXT (Opsional)</p>
-              <p id="pdfExtractStatus" class="text-[11px] text-slate-500 mt-0.5">Mendukung JSON, Array JS, PDF, DOCX, dan teks bernomor.</p>
+          <!-- Kiri: modul -->
+          <div class="lg:col-span-4 space-y-6">
+            <div class="card space-y-3" data-admin>
+              <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-folder-plus text-brand-500"></i> Modul Baru</h2>
+              <form id="createModuleForm" class="space-y-2">
+                <input id="newModTitle" class="inp" placeholder="Nama modul, mis. UTB Farmakologi" required />
+                <input id="newModDesc" class="inp" placeholder="Subjudul singkat (opsional)" />
+                <select id="newModEngine" class="inp">
+                  <option value="cbt">CBT (pilihan tunggal & ganda)</option>
+                  <option value="praktikum">Praktikum (gambar preparat + isian)</option>
+                </select>
+                <button class="btn btn-p w-full" type="submit">Simpan Modul</button>
+              </form>
             </div>
-            <label class="cursor-pointer px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs transition">
-              <i class="fa-solid fa-file-arrow-up mr-1 text-amber-400"></i> Pilih File Soal
-              <input type="file" id="pdfUploadInput" accept=".pdf,.docx,.json,.txt,.js" class="hidden" />
+
+            <div class="card space-y-3">
+              <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-layer-group text-teal-500"></i> Daftar Modul</h2>
+              <div id="moduleList" class="space-y-2 text-xs"></div>
+            </div>
+
+            <div class="card space-y-2" data-admin>
+              <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-images text-teal-500"></i> Upload Gambar</h2>
+              <p class="text-[11px] text-slate-500">Unggah gambar → salin URL → tempel di baris <code>Gambar:</code> pada soal.</p>
+              <input id="photoInput" type="file" accept="image/*" multiple class="text-xs" />
+              <div id="photoResults" class="space-y-1 text-[11px]"></div>
+            </div>
+          </div>
+
+          <!-- Kanan: impor + kelola -->
+          <div class="lg:col-span-8 space-y-6">
+            <div class="card space-y-3">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-file-import text-brand-500"></i> Impor Soal <span id="importModeNote" class="text-[11px] font-normal text-amber-600"></span></h2>
+                <div class="flex gap-1.5 flex-wrap">
+                  <button id="dlTemplateBtn" class="btn btn-g"><i class="fa-solid fa-download"></i> Template Format Iris</button>
+                  <button id="copyPromptBtn" class="btn btn-g"><i class="fa-solid fa-robot"></i> Salin Prompt AI</button>
+                </div>
+              </div>
+              <div class="grid sm:grid-cols-3 gap-2">
+                <select id="targetModuleSelect" class="inp"></select>
+                <input id="defaultTopicInput" class="inp" placeholder="Topik bawaan (opsional)" />
+                <select id="prakFieldPreset" class="inp hidden">
+                  <option value="3col">Praktikum: 3 kolom (Spesies/Stadium/Ciri)</option>
+                  <option value="1col">Praktikum: 1 kolom</option>
+                </select>
+              </div>
+              <textarea id="rawImportTextarea" rows="10" class="inp font-mono" placeholder="Tempel soal di sini (Format Iris, JSON, atau catatan belajar), atau unggah file PDF / DOCX / TXT."></textarea>
+              <div class="flex gap-2 flex-wrap items-center">
+                <input id="fileInput" type="file" accept=".pdf,.docx,.txt,.json,.md" class="text-xs" />
+                <button id="checkFormatBtn" class="btn btn-g"><i class="fa-solid fa-spell-check"></i> Cek Format</button>
+                <button id="parseRawBtn" class="btn btn-p"><i class="fa-solid fa-wand-magic-sparkles"></i> Parse &amp; Pratinjau</button>
+              </div>
+              <div id="parseReport" class="hidden text-xs rounded-xl border p-3 space-y-1"></div>
+            </div>
+
+            <div id="previewCard" class="card space-y-3 hidden">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-eye text-brand-500"></i> Pratinjau (<span id="previewCount">0</span>)</h2>
+                <div class="flex gap-2 items-center">
+                  <label class="text-[11px] flex items-center gap-1"><input id="skipDupChk" type="checkbox" checked /> Lewati soal ganda</label>
+                  <button id="publishBatchBtn" class="btn btn-ok"></button>
+                </div>
+              </div>
+              <div id="previewList" class="space-y-2 max-h-[28rem] overflow-y-auto"></div>
+            </div>
+
+            <div class="card space-y-3">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-list-check text-brand-500"></i> Kelola Soal Tersimpan</h2>
+                <div class="flex gap-2 flex-wrap">
+                  <select id="manageModuleSelect" class="inp !w-auto"></select>
+                  <input id="manageSearch" class="inp !w-44" placeholder="Cari soal…" />
+                  <label class="text-[11px] flex items-center gap-1" data-admin><input id="showArchivedChk" type="checkbox" /> Tampilkan yang diarsipkan</label>
+                </div>
+              </div>
+              <div id="manageList" class="space-y-2 text-xs"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== TAB USULAN ===== -->
+      <section id="tab-usulan" class="tab hidden space-y-4">
+        <div class="card">
+          <h2 class="font-display font-bold text-sm mb-2" id="usulanTitle">Usulan Soal</h2>
+          <p class="text-[11px] text-slate-500 mb-3" id="usulanHint"></p>
+          <div id="usulanList" class="space-y-2 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- ===== TAB LAPORAN ===== -->
+      <section id="tab-laporan" class="tab hidden space-y-4">
+        <div class="card">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="font-display font-bold text-sm">Laporan Soal (digabung per soal)</h2>
+            <button id="reloadReportsBtn" class="btn btn-g"><i class="fa-solid fa-rotate"></i> Muat ulang</button>
+          </div>
+          <div id="reportList" class="space-y-2 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- ===== TAB TIM & PENGATURAN ===== -->
+      <section id="tab-tim" class="tab hidden space-y-6">
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="card space-y-3">
+            <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-users text-brand-500"></i> Tim</h2>
+            <form id="addRoleForm" class="grid grid-cols-12 gap-2">
+              <input id="roleEmail" type="email" class="inp col-span-12 sm:col-span-6" placeholder="email@gmail.com" required />
+              <select id="roleSelect" class="inp col-span-6 sm:col-span-3">
+                <option value="contributor">Kontributor</option>
+                <option value="admin" data-owner>Admin</option>
+                <option value="owner" data-owner>Owner</option>
+              </select>
+              <button class="btn btn-p col-span-6 sm:col-span-3" type="submit">Tambah</button>
+            </form>
+            <div id="roleList" class="space-y-1 text-xs"></div>
+            <p class="text-[11px] text-slate-500">Kontributor hanya bisa mengusulkan soal. Admin mengelola soal &amp; laporan. Owner juga mengelola tim.</p>
+          </div>
+
+          <div class="card space-y-3">
+            <h2 class="font-display font-bold text-sm"><i class="fa-solid fa-sliders text-brand-500"></i> Pengaturan Situs</h2>
+            <label class="text-xs font-semibold">Nama situs<input id="setSiteName" class="inp mt-1" /></label>
+            <label class="text-xs font-semibold flex items-center gap-2"><input id="setAnnEnabled" type="checkbox" /> Tampilkan pengumuman</label>
+            <textarea id="setAnnText" rows="2" class="inp" placeholder="Teks pengumuman (mis. Modul Farmako sudah update!)"></textarea>
+            <label class="text-xs font-semibold">Email penerima notifikasi laporan (opsional, pisahkan koma)
+              <textarea id="setNotify" rows="2" class="inp mt-1" placeholder="admin1@gmail.com, admin2@gmail.com"></textarea>
             </label>
-          </div>
-        </div>
-
-        <div>
-          <label class="text-xs font-bold text-slate-500 uppercase">Tempel Teks Soal Bernomor atau Array JSON / JS</label>
-          <textarea id="rawImportTextarea" rows="8"
-                    placeholder="Tempel hasil ekstrak PDF, JSON, atau teks soal bernomor di sini..."
-                    class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3.5 text-xs font-mono leading-relaxed focus:border-brand-500 focus:outline-none"></textarea>
-        </div>
-
-        <div class="flex flex-wrap gap-3">
-          <button id="parseRawBtn" type="button"
-                  class="flex-1 py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-display font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-2">
-            <i class="fa-solid fa-gears"></i> 1. Parse & Pratinjau Soal
-          </button>
-          <button id="publishBatchBtn" type="button" disabled
-                  class="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-display font-bold text-xs sm:text-sm shadow transition flex items-center justify-center gap-2">
-            <i class="fa-solid fa-database"></i> 2. Publish Semua ke Firestore
-          </button>
-        </div>
-
-        <div class="pt-3 border-t border-slate-200 dark:border-slate-800">
-          <h3 class="font-display font-bold text-sm mb-3">Pratinjau Draf Soal Sebelum Masuk Database</h3>
-          <div id="draftPreviewContainer" class="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-            <p class="text-xs text-slate-400 text-center py-6">Belum ada draf soal.</p>
+            <p class="text-[11px] text-slate-500">Notifikasi dikirim oleh Google Apps Script (lihat README). Kosongkan bila tidak ingin email.</p>
+            <button id="saveSettingsBtn" class="btn btn-ok w-full">Simpan Pengaturan</button>
           </div>
         </div>
       </section>
+    </main>
+  </div>
 
-      <!-- Panel Kelola & Edit Soal Tersimpan -->
-      <section class="bg-white dark:bg-slate-900 rounded-2xl shadow-md border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <h2 class="font-display font-bold text-lg flex items-center gap-2">
-            <i class="fa-solid fa-list-check text-teal-500"></i> Kelola & Edit Soal Tersimpan
-          </h2>
-          <span id="savedQuestionsCount" class="px-3 py-1 rounded-full text-xs font-bold bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300">
-            0 soal tersimpan
-          </span>
-        </div>
-
-        <div>
-          <label class="text-xs font-bold text-slate-500 uppercase">Pilih Modul untuk Melihat / Mengedit Soal</label>
-          <select id="manageModuleSelect" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold"></select>
-        </div>
-
-        <div id="savedQuestionsList" class="space-y-2.5 max-h-[420px] overflow-y-auto pr-1"></div>
-      </section>
-
-    </div>
-  </main>
-
-  <!-- MODAL: EDIT SOAL -->
-  <div id="quickEditModal" class="hidden fixed inset-0 z-[95] bg-slate-950/75 backdrop-blur-sm items-center justify-center p-3">
-    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[92vh] overflow-hidden flex flex-col">
-      <div class="px-5 py-4 bg-brand-600 text-white flex items-center justify-between">
-        <h3 class="font-display font-bold text-base"><i class="fa-solid fa-pen-to-square mr-1.5"></i> Edit Soal</h3>
-        <button id="closeEditModalBtn" type="button" class="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
+  <!-- ============ MODAL EDIT SOAL ============ -->
+  <div id="editModal" class="hidden fixed inset-0 z-[90] bg-black/60 flex items-start justify-center overflow-y-auto p-4">
+    <div class="card w-full max-w-3xl space-y-3 my-6">
+      <div class="flex items-center justify-between">
+        <h3 class="font-display font-bold text-sm">Edit Soal</h3>
+        <button id="editCloseBtn" class="btn btn-g"><i class="fa-solid fa-xmark"></i></button>
       </div>
-
-      <div class="p-5 overflow-y-auto space-y-3 text-xs flex-1">
-        <input type="hidden" id="editModuleId" />
-        <input type="hidden" id="editQId" />
-
-        <div>
-          <label class="font-bold text-slate-500 uppercase">Topik</label>
-          <input type="text" id="editQTopic" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
-        </div>
-
-        <div>
-          <label class="font-bold text-slate-500 uppercase">Pertanyaan / Vignette</label>
-          <textarea id="editQVignette" rows="3" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5"></textarea>
-        </div>
-
-        <img id="editQImagePreview" alt="Pratinjau gambar" class="hidden max-h-40 rounded-xl border border-slate-200 dark:border-slate-700 object-contain bg-slate-50 dark:bg-slate-800" />
-
-        <div class="grid sm:grid-cols-2 gap-3">
-          <div>
-            <label class="font-bold text-slate-500 uppercase">URL Gambar (Opsional, kosongkan untuk menghapus)</label>
-            <input type="text" id="editQImageUrl" placeholder="https://..." class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
-          </div>
-          <div>
-            <label class="font-bold text-slate-500 uppercase">Atau Upload Gambar Baru</label>
-            <input type="file" id="editQNewImageFile" accept="image/*" class="mt-1 w-full text-xs" />
-          </div>
-        </div>
-
-        <!-- Khusus CBT -->
-        <div id="editCbtFields" class="space-y-2">
-          <label class="font-bold text-slate-500 uppercase block">Pilihan Jawaban (A–E)</label>
-          <div class="grid gap-1.5">
-            <div class="flex items-center gap-2"><span class="w-6 font-bold text-center">A.</span><input type="text" id="editOptA" class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5" /></div>
-            <div class="flex items-center gap-2"><span class="w-6 font-bold text-center">B.</span><input type="text" id="editOptB" class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5" /></div>
-            <div class="flex items-center gap-2"><span class="w-6 font-bold text-center">C.</span><input type="text" id="editOptC" class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5" /></div>
-            <div class="flex items-center gap-2"><span class="w-6 font-bold text-center">D.</span><input type="text" id="editOptD" class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5" /></div>
-            <div class="flex items-center gap-2"><span class="w-6 font-bold text-center">E.</span><input type="text" id="editOptE" class="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5" /></div>
-          </div>
-          <div>
-            <label class="font-bold text-slate-500 uppercase">Kunci Jawaban (Pisahkan koma jika ganda, misal: A, C)</label>
-            <input type="text" id="editCbtAnswerKey" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 font-bold" />
-          </div>
-        </div>
-
-        <!-- Khusus Praktikum -->
-        <div id="editPrakFields" class="hidden">
-          <label class="font-bold text-slate-500 uppercase">Konfigurasi Kolom & Sinonim Jawaban Praktikum (JSON)</label>
-          <p class="text-[11px] text-slate-500 mt-0.5">Format: [{"label":"Spesies","acceptedAnswers":["P. falciparum","Plasmodium falciparum"],"matchMode":"strict"}]. Gunakan "matchMode":"keyword" untuk kolom deskripsi (benar bila memuat salah satu kata kunci).</p>
-          <textarea id="editPrakJson" rows="6" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 font-mono"></textarea>
-        </div>
-
-        <div>
-          <label class="font-bold text-slate-500 uppercase">Pembahasan</label>
-          <textarea id="editQExplanation" rows="4" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5"></textarea>
-        </div>
-
-        <div class="grid sm:grid-cols-2 gap-3">
-          <div>
-            <label class="font-bold text-slate-500 uppercase">Mnemonic</label>
-            <input type="text" id="editQMnemonic" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
-          </div>
-          <div>
-            <label class="font-bold text-slate-500 uppercase">Buzzword</label>
-            <input type="text" id="editQBuzzwords" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2" />
-          </div>
-        </div>
+      <div class="grid sm:grid-cols-2 gap-2">
+        <label class="text-[11px] font-semibold">Topik<input id="edTopic" class="inp mt-1" /></label>
+        <label class="text-[11px] font-semibold">Sumber<input id="edSource" class="inp mt-1" /></label>
       </div>
-
-      <div class="px-5 py-3 bg-slate-100 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex justify-end">
-        <button id="saveEditedQBtn" type="button"
-                class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-bold text-xs shadow transition">
-          <i class="fa-solid fa-check mr-1"></i> Simpan Perubahan
-        </button>
+      <label class="text-[11px] font-semibold block">Soal<textarea id="edQuestion" rows="4" class="inp mt-1"></textarea></label>
+      <label class="text-[11px] font-semibold block">URL Gambar<input id="edImage" class="inp mt-1" /></label>
+      <img id="edImagePreview" class="hidden max-h-40 rounded-lg border" alt="" />
+      <div id="edCbtBox" class="space-y-2">
+        <div id="edOptions" class="space-y-1"></div>
+        <label class="text-[11px] font-semibold block">Kunci (huruf, pisahkan koma)<input id="edKeys" class="inp mt-1" placeholder="A atau A, C" /></label>
+      </div>
+      <div id="edPrakBox" class="space-y-2 hidden">
+        <label class="text-[11px] font-semibold block">Kolom praktikum (JSON)<textarea id="edSlots" rows="6" class="inp mt-1 font-mono"></textarea></label>
+      </div>
+      <label class="text-[11px] font-semibold block">Pembahasan<textarea id="edExplanation" rows="4" class="inp mt-1"></textarea></label>
+      <div class="grid sm:grid-cols-2 gap-2">
+        <label class="text-[11px] font-semibold">Mnemonic<textarea id="edMnemonic" rows="2" class="inp mt-1"></textarea></label>
+        <label class="text-[11px] font-semibold">Catatan<textarea id="edNote" rows="2" class="inp mt-1"></textarea></label>
+      </div>
+      <label class="text-[11px] font-semibold block">Hint<input id="edHint" class="inp mt-1" /></label>
+      <details id="edHistoryBox" class="text-[11px]"><summary class="cursor-pointer font-semibold">Riwayat perubahan</summary><div id="edHistory" class="mt-2 space-y-1"></div></details>
+      <div class="flex justify-end gap-2">
+        <button id="editCancelBtn" class="btn btn-g">Batal</button>
+        <button id="editSaveBtn" class="btn btn-ok">Simpan Perubahan</button>
       </div>
     </div>
   </div>
 
-  <script type="module" src="js/admin-importer.js"></script>
+  <script type="module" src="js/admin.js"></script>
 </body>
 </html>

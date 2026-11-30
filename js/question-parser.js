@@ -1,10 +1,19 @@
 // ============================================================================
-// CBT IRIS — PARSER & VALIDATOR SOAL (murni, tanpa DOM; dipakai admin-importer.js)
+// CBT IRIS — PARSER & VALIDATOR SOAL (murni, tanpa DOM; dipakai halaman admin)
+//
+// Format yang dikenali (otomatis):
+//   1. JSON / array JSON
+//   2. "Format Iris" (disarankan)  → lihat IRIS_TEMPLATE_TEXT di bawah
+//   3. Catatan belajar PDF ("Penjelasan Mendetail Setiap Opsi", kunci dari tanda (BENAR))
+//   4. Array JavaScript (hanya admin)
+//   5. Teks bernomor lama ("1. soal / A. opsi / Kunci: A")
+//
 // Format keluaran (disimpan ke Firestore):
 //   CBT       : { engineType:"cbt", topic, question, imageUrl, options:{A..E}, correctAnswers:[],
-//                 correctAnswer, isMultiple, explanation, mnemonic, buzzword, hint }
+//                 correctAnswer, isMultiple, explanation, mnemonic, note, source, hint }
 //   Praktikum : { engineType:"praktikum", topic, question, imageUrl,
 //                 praktikumSlots:[{label, acceptedAnswers:[], matchMode}], explanation, ... }
+// Properti berawalan "_" (mis. _line) hanya bantuan tampilan dan dibuang sebelum disimpan.
 // ============================================================================
 
 const LETTERS = ["A", "B", "C", "D", "E"];
@@ -12,6 +21,63 @@ const PRAK_3COL_LABELS = ["Spesies / Preparat", "Stadium / Fase", "Karakteristik
 
 const str = v => String(v ?? "").trim();
 
+// ---------------------------------------------------------------------------
+// TEMPLATE & PROMPT AI (untuk tombol "Unduh Template" / "Salin Prompt AI")
+// ---------------------------------------------------------------------------
+export const IRIS_TEMPLATE_TEXT = `---
+Topik: Farmakologi - Obat OTC
+Soal: Pernyataan yang BENAR tentang obat OTC adalah...
+Gambar: https://contoh.com/gambar.png
+Sumber: Kuliah Farmakologi, Blok 3
+A: Dapat dibeli tanpa resep
+B: Tidak dijual bebas di apotek
+C: Bahan aktifnya berbahaya
+D: Mengandung obat daftar O
+E: Boleh dibeli dalam jumlah besar
+Kunci: A
+Pembahasan: OTC adalah obat bebas dan bebas terbatas yang dapat dibeli tanpa resep.
+Penjelasan A: BENAR. Sesuai definisi OTC.
+Penjelasan B: SALAH. OTC justru dijual bebas.
+Mnemonic: O.T.C. = Over The Counter
+Catatan: Obat bebas bertanda lingkaran hijau, bebas terbatas lingkaran biru.
+Hint: Ingat logo lingkaran pada kemasan
+---
+Topik: Farmakologi - Antihipertensi
+Soal: Pilih DUA obat yang aman untuk hipertensi pada kehamilan
+A: Metildopa
+B: Captopril
+C: Nifedipin
+D: Losartan
+E: Lisinopril
+Kunci: A, C
+Pembahasan: ACE inhibitor dan ARB dikontraindikasikan pada kehamilan.
+---
+Tipe: praktikum
+Topik: Parasitologi
+Soal: Identifikasi preparat berikut
+Gambar: https://contoh.com/preparat1.jpg
+Kolom 1 (Spesies): Plasmodium falciparum | P. falciparum
+Kolom 2 (Stadium): Trofozoit cincin | ring
+Kolom 3 (Ciri) [kata kunci]: banana | gametosit
+Pembahasan: Gametosit berbentuk pisang (banana) khas P. falciparum.
+`;
+
+export const IRIS_AI_PROMPT = `Ubah materi berikut menjadi soal latihan dengan FORMAT PERSIS di bawah ini.
+Aturan:
+- Pisahkan setiap soal dengan satu baris berisi tiga tanda hubung: ---
+- Satu label per baris dengan pola "Label: isi". Jangan beri penomoran, bullet, atau teks di luar format.
+- Label CBT: Topik, Soal, A, B, C, D, E, Kunci, Pembahasan, Penjelasan A..E (opsional), Mnemonic (opsional), Catatan (opsional), Sumber (opsional).
+- Kunci hanya huruf. Jika lebih dari satu jawaban benar tulis: Kunci: A, C
+- Soal praktikum: tambahkan "Tipe: praktikum" dan baris "Kolom 1 (Label): jawaban1 | sinonim", dst. Tambahkan [kata kunci] setelah label kolom untuk kolom deskripsi.
+- Pembahasan boleh beberapa baris; lanjutkan di baris berikutnya tanpa label.
+
+Contoh:
+${IRIS_TEMPLATE_TEXT.split("---")[1].trim()}
+`;
+
+// ---------------------------------------------------------------------------
+// NORMALISASI
+// ---------------------------------------------------------------------------
 function splitAlternatives(v) {
   const arr = Array.isArray(v) ? v : String(v ?? "").split("|");
   return arr.map(x => String(x).trim()).filter(Boolean);
@@ -71,6 +137,17 @@ function extractOptions(raw) {
   return options;
 }
 
+// Catatan = gabungan Catatan + Buzzword (lama) + Pitfall (lama)
+function buildNote(raw) {
+  const parts = [];
+  const direct = str(raw.note || raw.catatan);
+  if (direct) parts.push(direct);
+  const bz = Array.isArray(raw.buzzwords) ? raw.buzzwords.map(str).filter(Boolean).join(", ") : str(raw.buzzword || raw.buzzwords);
+  if (bz) parts.push(`Kata kunci: ${bz}`);
+  if (str(raw.pitfall)) parts.push(`Pitfall: ${str(raw.pitfall)}`);
+  return parts.join("\n");
+}
+
 export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic = "Umum", prakPreset = "3col") {
   if (!raw || typeof raw !== "object") return null;
 
@@ -79,7 +156,8 @@ export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic 
   const imageUrl = str(raw.imageUrl || raw.image_url || raw.image || raw.gambar);
   const explanation = str(raw.explanation || raw.pembahasan || raw.penjelasan);
   const mnemonic = str(raw.mnemonic);
-  const buzzword = Array.isArray(raw.buzzwords) ? raw.buzzwords.map(str).filter(Boolean).join(", ") : str(raw.buzzword || raw.buzzwords);
+  const note = buildNote(raw);
+  const source = str(raw.source || raw.sumber);
   const hint = str(raw.hint || raw.petunjuk);
 
   const hasSlots = Array.isArray(raw.praktikumSlots) || Array.isArray(raw.slots);
@@ -94,7 +172,7 @@ export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic 
       slots = slotsFromAnswerString(raw.answer || raw.jawaban || raw.kunci, prakPreset);
     }
     if (!questionText && !imageUrl) return null;
-    return { engineType: "praktikum", topic, question: questionText, imageUrl, praktikumSlots: slots, explanation, mnemonic, buzzword, hint };
+    return { engineType: "praktikum", topic, question: questionText, imageUrl, praktikumSlots: slots, explanation, mnemonic, note, source, hint };
   }
 
   const options = extractOptions(raw);
@@ -112,85 +190,152 @@ export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic 
     isMultiple: correctAnswers.length > 1,
     explanation,
     mnemonic,
-    buzzword,
+    note,
+    source,
     hint
   };
 }
 
 // ---------------------------------------------------------------------------
-// PARSER TEKS BERNOMOR
+// FORMAT IRIS
 // ---------------------------------------------------------------------------
-function parseTextBlocks(text, fallbackType, defaultTopic, prakPreset) {
-  const isPrak = fallbackType === "praktikum";
-  const blocks = text
-    .replace(/\r\n?/g, "\n")
-    .split(/\n\s*(?=(?:\d{1,3}\s*[.)]\s+|SOAL\s*\d+|#))/i)
-    .map(b => b.trim())
-    .filter(Boolean);
+const IRIS_CANON = {
+  tipe: "type", topik: "topic", topic: "topic",
+  soal: "question", pertanyaan: "question", question: "question",
+  gambar: "imageUrl", image: "imageUrl",
+  sumber: "source", source: "source",
+  kunci: "key", jawaban: "key", answer: "key",
+  pembahasan: "explanation", explanation: "explanation", penjelasan: "explanation",
+  mnemonic: "mnemonic", catatan: "note", buzzword: "buzzword", pitfall: "pitfall",
+  hint: "hint", petunjuk: "hint"
+};
+const IRIS_EXPL_OPT = /^Penjelasan\s*([A-E])\s*[:.)]\s*(.*)$/i;
+const IRIS_KOLOM = /^Kolom\s*(\d+)\s*(?:\(([^)]*)\))?\s*(\[[^\]]*\])?\s*:\s*(.*)$/i;
+const IRIS_LABEL = /^(Tipe|Topik|Topic|Soal|Pertanyaan|Question|Gambar|Image|Sumber|Source|Kunci|Jawaban|Answer|Pembahasan|Explanation|Penjelasan|Mnemonic|Catatan|Buzzword|Pitfall|Hint|Petunjuk)\s*:\s*(.*)$/i;
+const IRIS_OPT = /^([A-E])\s*(?::|\.\s|\)\s)\s*(.*)$/i;
 
-  const results = [];
-
-  blocks.forEach(block => {
-    const lines = block.split("\n").map(l => l.trim()).filter(Boolean);
-    if (lines.length < 2) return;
-
-    const raw = { topic: defaultTopic, options: {} };
-    let rawKey = "";
-    let last = null; // baris lanjutan ditempelkan ke field terakhir
-    const qLines = [];
-
-    lines.forEach(line => {
-      const topicM = line.match(/^(?:Topik|Topic)\s*:\s*(.+)$/i);
-      const imgM = line.match(/^(?:Gambar|Image|URL)\s*:\s*(https?:\/\/\S+)$/i);
-      const keyM = line.match(/^(?:Kunci|Jawaban(?: yang Benar)?|Answer)\s*:\s*(.+)$/i);
-      const expM = line.match(/^(?:Pembahasan|Explanation|Penjelasan)\s*:\s*(.*)$/i);
-      const mneM = line.match(/^Mnemonic\s*:\s*(.*)$/i);
-      const buzM = line.match(/^Buzzword\s*:\s*(.*)$/i);
-      const hintM = line.match(/^(?:Hint|Petunjuk)\s*:\s*(.*)$/i);
-      const optM = !isPrak ? line.match(/^([A-E])[.)]\s*(.+)$/i) : null;
-
-      if (topicM) { raw.topic = topicM[1].trim(); last = null; }
-      else if (imgM) { raw.imageUrl = imgM[1].trim(); last = null; }
-      else if (optM) { const k = optM[1].toUpperCase(); raw.options[k] = optM[2].trim(); last = { t: "opt", k }; }
-      else if (keyM) { rawKey = keyM[1].trim(); last = null; }
-      else if (expM) { raw.explanation = expM[1].trim(); last = { t: "explanation" }; }
-      else if (mneM) { raw.mnemonic = mneM[1].trim(); last = { t: "mnemonic" }; }
-      else if (buzM) { raw.buzzword = buzM[1].trim(); last = { t: "buzzword" }; }
-      else if (hintM) { raw.hint = hintM[1].trim(); last = { t: "hint" }; }
-      else if (last?.t === "opt") raw.options[last.k] += " " + line;
-      else if (last && ["explanation", "mnemonic", "buzzword", "hint"].includes(last.t)) raw[last.t] += "\n" + line;
-      else {
-        const cleaned = qLines.length === 0 ? line.replace(/^(?:#+\s*)?(?:(?:SOAL\s*)?\d{1,3}\s*[.):]|SOAL\s*\d{1,3})\s*/i, "") : line;
-        if (cleaned) qLines.push(cleaned);
-      }
-    });
-
-    raw.question = qLines.join(" ").trim();
-    if (isPrak) {
-      if (!(raw.question || raw.imageUrl) || !rawKey) return;
-      raw.answer = rawKey;
-    } else {
-      if (!raw.question || Object.keys(raw.options).length < 2) return;
-      raw.correctAnswers = parseKeys(rawKey);
-    }
-    const q = normalizeQuestionObject(raw, fallbackType, defaultTopic, prakPreset);
-    if (q) results.push(q);
-  });
-
-  return results;
+export function isIrisFormat(text) {
+  const t = String(text || "");
+  return /^\s*(?:Soal|Pertanyaan|Question)\s*:/im.test(t) && /^\s*(?:Kunci|Jawaban|Answer)\s*:|^\s*Kolom\s*\d/im.test(t);
 }
 
+function parseIris(text, fallbackType, defaultTopic, prakPreset) {
+  const items = [];
+  const issues = [];
+  const newBlock = line => ({ line, f: {}, opts: {}, optExpl: {}, kolom: [], last: null, touched: false });
+  let cur = newBlock(1);
+
+  const finalize = () => {
+    if (!cur.touched) return;
+    const f = cur.f;
+    const isPrak = String(f.type || fallbackType).toLowerCase().startsWith("prak") || cur.kolom.length > 0;
+
+    const expl = [f.explanation || ""];
+    const optParts = Object.keys(cur.optExpl).sort().map(k => `${k}. ${cur.optExpl[k]}`);
+    if (optParts.length) expl.push("Penjelasan tiap opsi:\n" + optParts.join("\n"));
+
+    const raw = {
+      topic: f.topic || defaultTopic,
+      question: f.question,
+      imageUrl: f.imageUrl,
+      source: f.source,
+      hint: f.hint,
+      mnemonic: f.mnemonic,
+      note: f.note,
+      buzzword: f.buzzword,
+      pitfall: f.pitfall,
+      explanation: expl.filter(Boolean).join("\n\n")
+    };
+    if (isPrak) {
+      raw.engineType = "praktikum";
+      raw.praktikumSlots = cur.kolom.map(k => ({ label: k.label, matchMode: k.matchMode, acceptedAnswers: splitAlternatives(k.text) }));
+    } else {
+      raw.engineType = "cbt";
+      raw.options = cur.opts;
+      raw.correctAnswers = parseKeys(f.key);
+    }
+
+    const q = normalizeQuestionObject(raw, isPrak ? "praktikum" : "cbt", defaultTopic, prakPreset);
+    if (!q) {
+      issues.push({ line: cur.line, level: "error", message: 'Blok ini tidak punya "Soal:" maupun "Gambar:".' });
+    } else {
+      q._line = cur.line;
+      items.push(q);
+    }
+  };
+
+  const startNew = n => {
+    finalize();
+    cur = newBlock(n);
+  };
+
+  const lines = String(text).replace(/[​-‍﻿]/g, "").replace(/\r\n?/g, "\n").split("\n");
+  lines.forEach((rawLine, i) => {
+    const n = i + 1;
+    const line = rawLine.trim();
+    if (!line) return;
+
+    if (/^(-{3,}|={3,})$/.test(line)) return startNew(n + 1);
+
+    let m;
+    if ((m = line.match(IRIS_EXPL_OPT))) {
+      cur.touched = true;
+      cur.optExpl[m[1].toUpperCase()] = m[2].trim();
+      cur.last = { kind: "expl", key: m[1].toUpperCase() };
+      return;
+    }
+    if ((m = line.match(IRIS_KOLOM))) {
+      cur.touched = true;
+      const bracket = m[3] || "";
+      cur.kolom.push({
+        label: str(m[2]) || `Kolom ${m[1]}`,
+        matchMode: /kata\s*kunci|keyword/i.test(bracket) ? "keyword" : "strict",
+        text: m[4].trim()
+      });
+      cur.last = { kind: "kolom", idx: cur.kolom.length - 1 };
+      return;
+    }
+    if ((m = line.match(IRIS_LABEL))) {
+      const key = IRIS_CANON[m[1].toLowerCase()];
+      // "Soal:" kedua dalam satu blok = soal baru (pemisah --- terlupa)
+      if (key === "question" && cur.f.question !== undefined) startNew(n);
+      cur.touched = true;
+      cur.f[key] = m[2].trim();
+      cur.last = { kind: "f", key };
+      return;
+    }
+    if ((m = line.match(IRIS_OPT)) && cur.touched) {
+      cur.opts[m[1].toUpperCase()] = m[2].trim();
+      cur.last = { kind: "opt", key: m[1].toUpperCase() };
+      return;
+    }
+
+    // Baris lanjutan untuk label sebelumnya
+    const last = cur.last;
+    if (!last) {
+      issues.push({ line: n, level: "warning", message: `Baris diabaikan karena tidak diawali label: "${line.slice(0, 40)}"` });
+      return;
+    }
+    if (last.kind === "opt") cur.opts[last.key] += " " + line;
+    else if (last.kind === "expl") cur.optExpl[last.key] += " " + line;
+    else if (last.kind === "kolom") cur.kolom[last.idx].text += " " + line;
+    else {
+      const textual = ["question", "explanation", "mnemonic", "note"].includes(last.key);
+      cur.f[last.key] += (textual ? "\n" : " ") + line;
+    }
+  });
+  finalize();
+  return { items, issues };
+}
 
 // ---------------------------------------------------------------------------
 // PARSER FORMAT "TABULASI / CATATAN BELAJAR" (mis. Tabul UTB Farmako)
-//   1. Judul soal                         | Soal 1 & 2: Judul soal
-//   Jawaban yang Benar: c. ...            | Jawaban yang Benar:
+//   N. Judul soal  |  Soal N & M: Judul soal
+//   Jawaban yang Benar: ...
 //   Penjelasan Mendetail Setiap Opsi:
-//     ● a. Teks opsi (BENAR) penjelasan...
-//     ● b. Teks opsi (SALAH): penjelasan...
-//   💡 Ringkasan Belajar
-//     ● Mnemonic: ...  ● Buzzwords: ...  ● Pitfall: ...
-// Kunci jawaban dibaca dari tanda (BENAR). Opsi tanpa huruf diberi huruf A, B, C... sesuai urutan.
+//     ● a. Teks opsi (BENAR) penjelasan...   ● b. Teks opsi (SALAH): penjelasan...
+//   💡 Ringkasan Belajar  → ● Mnemonic / Buzzwords / Pitfall
+// Kunci dibaca dari tanda (BENAR). Opsi tanpa huruf diberi huruf A, B, C... sesuai urutan.
 // ---------------------------------------------------------------------------
 const BULLET_RE = /^[●○•◦▪▫■]\s*/;
 const TAG_RE = /\((BENAR|SALAH|KURANG TEPAT)([^)]*)\)/i;
@@ -269,7 +414,7 @@ function parseStudyNotes(text, defaultTopic) {
     b.opts.forEach((o, gi) => {
       const m = o.raw.match(/^(.*?)\s*\((BENAR|SALAH|KURANG TEPAT)([^)]*)\)\s*:?\s*([\s\S]*)$/i);
       if (!m) return;
-      const correct = m[1] !== undefined && m[2].toUpperCase() === "BENAR";
+      const correct = m[2].toUpperCase() === "BENAR";
       const tagLabel = (m[2] + m[3]).toUpperCase();
       const expl = m[4].trim();
       m[1].split(/\s*(?:,|&)\s*(?=[a-e]\.\s)/i).forEach(piece => {
@@ -279,25 +424,23 @@ function parseStudyNotes(text, defaultTopic) {
     });
     if (entries.length < 2) continue;
 
-    // beri huruf pada opsi yang belum bertuliskan huruf
     const used = new Set(entries.map(e => e.letter).filter(Boolean));
     const free = LETTERS.filter(l => !used.has(l));
     entries.forEach(e => {
       if (!e.letter) e.letter = free.shift() || null;
     });
-    const valid = entries.filter(e => e.letter).sort((a, b) => a.letter.localeCompare(b.letter));
+    const valid = entries.filter(e => e.letter).sort((a, c) => a.letter.localeCompare(c.letter));
 
     const options = {};
     valid.forEach(e => (options[e.letter] = e.text));
     const correctAnswers = valid.filter(e => e.correct).map(e => e.letter);
 
-    // penjelasan per opsi (opsi yang berbagi satu penjelasan digabung: "C & D.")
     const groups = new Map();
     valid.forEach(e => {
       if (!groups.has(e.gi)) groups.set(e.gi, { letters: [], tag: e.tagLabel, expl: e.expl });
       groups.get(e.gi).letters.push(e.letter);
     });
-    let explanation =
+    const explanation =
       "Penjelasan tiap opsi:\n" +
       [...groups.values()]
         .sort((a, c) => a.letters[0].localeCompare(c.letters[0]))
@@ -305,8 +448,6 @@ function parseStudyNotes(text, defaultTopic) {
         .join("\n");
 
     const sm = perQuestionSummary ? b.summary : null;
-    if (sm?.pitfall) explanation += `\n\nPitfall: ${sm.pitfall.trim()}`;
-
     results.push({
       question: b.title.replace(/\s+/g, " ").trim(),
       topic: defaultTopic,
@@ -314,46 +455,122 @@ function parseStudyNotes(text, defaultTopic) {
       correctAnswers,
       explanation,
       mnemonic: sm?.mnemonic?.trim() || "",
-      buzzword: sm?.buzz?.trim() || ""
+      buzzword: sm?.buzz?.trim() || "",
+      pitfall: sm?.pitfall?.trim() || ""
     });
   }
   return results;
 }
 
-export function parseRawTextToQuestions(rawText, fallbackType = "cbt", defaultTopic = "Umum", prakPreset = "3col") {
+// ---------------------------------------------------------------------------
+// TEKS BERNOMOR LAMA
+// ---------------------------------------------------------------------------
+function parseNumberedText(text, fallbackType, defaultTopic, prakPreset) {
+  const isPrak = fallbackType === "praktikum";
+  const blocks = text
+    .replace(/\r\n?/g, "\n")
+    .split(/\n\s*(?=(?:\d{1,3}\s*[.)]\s+|SOAL\s*\d+|#))/i)
+    .map(b => b.trim())
+    .filter(Boolean);
+
+  const results = [];
+  blocks.forEach(block => {
+    const lines = block.split("\n").map(l => l.trim()).filter(Boolean);
+    if (lines.length < 2) return;
+
+    const raw = { topic: defaultTopic, options: {} };
+    let rawKey = "";
+    let last = null;
+    const qLines = [];
+
+    lines.forEach(line => {
+      const topicM = line.match(/^(?:Topik|Topic)\s*:\s*(.+)$/i);
+      const imgM = line.match(/^(?:Gambar|Image|URL)\s*:\s*(https?:\/\/\S+)$/i);
+      const keyM = line.match(/^(?:Kunci|Jawaban(?: yang Benar)?|Answer)\s*:\s*(.+)$/i);
+      const expM = line.match(/^(?:Pembahasan|Explanation|Penjelasan)\s*:\s*(.*)$/i);
+      const mneM = line.match(/^Mnemonic\s*:\s*(.*)$/i);
+      const buzM = line.match(/^(?:Buzzword|Catatan)\s*:\s*(.*)$/i);
+      const hintM = line.match(/^(?:Hint|Petunjuk)\s*:\s*(.*)$/i);
+      const optM = !isPrak ? line.match(/^([A-E])[.)]\s*(.+)$/i) : null;
+
+      if (topicM) { raw.topic = topicM[1].trim(); last = null; }
+      else if (imgM) { raw.imageUrl = imgM[1].trim(); last = null; }
+      else if (optM) { const k = optM[1].toUpperCase(); raw.options[k] = optM[2].trim(); last = { t: "opt", k }; }
+      else if (keyM) { rawKey = keyM[1].trim(); last = null; }
+      else if (expM) { raw.explanation = expM[1].trim(); last = { t: "explanation" }; }
+      else if (mneM) { raw.mnemonic = mneM[1].trim(); last = { t: "mnemonic" }; }
+      else if (buzM) { raw.note = buzM[1].trim(); last = { t: "note" }; }
+      else if (hintM) { raw.hint = hintM[1].trim(); last = { t: "hint" }; }
+      else if (last?.t === "opt") raw.options[last.k] += " " + line;
+      else if (last && ["explanation", "mnemonic", "note", "hint"].includes(last.t)) raw[last.t] += "\n" + line;
+      else {
+        const cleaned = qLines.length === 0 ? line.replace(/^(?:#+\s*)?(?:(?:SOAL\s*)?\d{1,3}\s*[.):]|SOAL\s*\d{1,3})\s*/i, "") : line;
+        if (cleaned) qLines.push(cleaned);
+      }
+    });
+
+    raw.question = qLines.join(" ").trim();
+    if (isPrak) {
+      if (!(raw.question || raw.imageUrl) || !rawKey) return;
+      raw.answer = rawKey;
+    } else {
+      if (!raw.question || Object.keys(raw.options).length < 2) return;
+      raw.correctAnswers = parseKeys(rawKey);
+    }
+    const q = normalizeQuestionObject(raw, fallbackType, defaultTopic, prakPreset);
+    if (q) results.push(q);
+  });
+  return results;
+}
+
+// ---------------------------------------------------------------------------
+// PINTU MASUK PARSER
+// parseWithReport → { format, items, issues:[{line, level, message}] }
+// ---------------------------------------------------------------------------
+export function parseWithReport(rawText, fallbackType = "cbt", defaultTopic = "Umum", prakPreset = "3col") {
   const trimmed = String(rawText || "").trim();
-  if (!trimmed) return [];
+  if (!trimmed) return { format: "kosong", items: [], issues: [] };
 
   const mapAll = arr => arr.map(it => normalizeQuestionObject(it, fallbackType, defaultTopic, prakPreset)).filter(Boolean);
 
   // 1) JSON murni
   try {
     const parsed = JSON.parse(trimmed);
-    return mapAll(Array.isArray(parsed) ? parsed : Array.isArray(parsed.questions) ? parsed.questions : [parsed]);
+    return { format: "json", items: mapAll(Array.isArray(parsed) ? parsed : Array.isArray(parsed.questions) ? parsed.questions : [parsed]), issues: [] };
   } catch {
     /* lanjut */
   }
 
-  // 1b) Format tabulasi / catatan belajar (PDF "Penjelasan Mendetail Setiap Opsi")
-  if (isStudyNotesFormat(trimmed)) {
-    const notes = parseStudyNotes(trimmed, defaultTopic).map(it => normalizeQuestionObject(it, "cbt", defaultTopic, prakPreset)).filter(Boolean);
-    if (notes.length > 0) return notes;
+  // 2) Format Iris
+  if (isIrisFormat(trimmed)) {
+    const { items, issues } = parseIris(trimmed, fallbackType, defaultTopic, prakPreset);
+    return { format: "iris", items, issues };
   }
 
-  // 2) Array JavaScript (mis. "const soal = [ {...} ]"). Hanya dijalankan di halaman admin.
+  // 3) Catatan belajar (PDF)
+  if (isStudyNotesFormat(trimmed)) {
+    const notes = mapAll(parseStudyNotes(trimmed, defaultTopic));
+    if (notes.length > 0) return { format: "catatan-belajar", items: notes, issues: [] };
+  }
+
+  // 4) Array JavaScript (mis. "const soal = [ {...} ]"). Hanya dijalankan di halaman admin.
   const first = trimmed.indexOf("[");
   const last = trimmed.lastIndexOf("]");
   if (first !== -1 && last > first && /[{]/.test(trimmed.slice(first, first + 40))) {
     try {
       const evaluated = new Function(`"use strict"; return (${trimmed.slice(first, last + 1)});`)();
-      if (Array.isArray(evaluated)) return mapAll(evaluated);
+      if (Array.isArray(evaluated)) return { format: "js", items: mapAll(evaluated), issues: [] };
     } catch {
       /* lanjut */
     }
   }
 
-  // 3) Teks bernomor
-  return parseTextBlocks(trimmed, fallbackType, defaultTopic, prakPreset);
+  // 5) Teks bernomor
+  return { format: "teks-bernomor", items: parseNumberedText(trimmed, fallbackType, defaultTopic, prakPreset), issues: [] };
+}
+
+export function parseRawTextToQuestions(rawText, fallbackType = "cbt", defaultTopic = "Umum", prakPreset = "3col") {
+  return parseWithReport(rawText, fallbackType, defaultTopic, prakPreset).items;
 }
 
 // ---------------------------------------------------------------------------
@@ -373,8 +590,17 @@ export function validateDraft(q) {
     const keys = q.correctAnswers || [];
     if (optKeys.length < 2) errors.push("Pilihan jawaban kurang dari 2.");
     if (keys.length === 0) errors.push("Kunci jawaban belum terbaca.");
-    else if (keys.some(k => !optKeys.includes(k))) errors.push("Kunci jawaban tidak ada di antara pilihan.");
+    else if (keys.some(k => !optKeys.includes(k))) errors.push(`Kunci jawaban (${keys.join(", ")}) tidak ada di antara pilihan (${optKeys.join(", ")}).`);
   }
   if (!q.explanation) warnings.push("Belum ada pembahasan.");
   return { errors, warnings };
+}
+
+// Kunci pembanding untuk mendeteksi soal ganda (abaikan huruf besar/tanda baca/spasi)
+export function dedupeKey(q) {
+  return String(q?.question || q?.vignette || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 }

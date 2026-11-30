@@ -2,14 +2,40 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Hanya akun admin (Google, email terverifikasi)
-    function isAdmin() {
-      return request.auth != null
-          && request.auth.token.email == 's.winanda14@gmail.com'
-          && request.auth.token.email_verified == true;
+    // ---------- Peran: dibaca dari dokumen roles/{email} (tidak ada email di kode) ----------
+    function signedIn()   { return request.auth != null && request.auth.token.email_verified == true; }
+    function myEmail()    { return request.auth.token.email.lower(); }
+    function roleDoc()    { return /databases/$(database)/documents/roles/$(myEmail()); }
+    function hasRole()    { return signedIn() && exists(roleDoc()); }
+    function myRole()     { return get(roleDoc()).data.role; }
+    function isOwner()    { return hasRole() && myRole() == 'owner'; }
+    function isAdmin()    { return hasRole() && myRole() in ['owner', 'admin']; }
+    function isStaff()    { return hasRole() && myRole() in ['owner', 'admin', 'contributor']; }
+    function notInitialized() { return !exists(/databases/$(database)/documents/settings/public); }
+
+    // ---------- Peran ----------
+    match /roles/{email} {
+      allow get:  if signedIn() && (myEmail() == email || isAdmin());
+      allow list: if isAdmin();
+      // Owner pertama: boleh dibuat sekali, hanya oleh pemilik email itu sendiri, saat sistem belum diinisialisasi
+      allow create: if isOwner()
+                    || (isAdmin() && request.resource.data.role == 'contributor')
+                    || (signedIn() && myEmail() == email && request.resource.data.role == 'owner' && notInitialized());
+      allow update: if isOwner()
+                    || (isAdmin() && resource.data.role == 'contributor' && request.resource.data.role == 'contributor');
+      allow delete: if isOwner()
+                    || (isAdmin() && resource.data.role == 'contributor');
     }
 
-    // Modul & soal: semua orang boleh membaca, hanya admin yang boleh menulis
+    // ---------- Pengaturan ----------
+    match /settings/{docId} {
+      allow read: if docId == 'public' || isAdmin();     // 'private' berisi daftar penerima notifikasi
+      allow create: if docId == 'public' && signedIn() && notInitialized()
+                    && getAfter(/databases/$(database)/documents/roles/$(myEmail())).data.role == 'owner';
+      allow write: if isAdmin();
+    }
+
+    // ---------- Modul & soal: semua orang boleh membaca, hanya admin yang menulis ----------
     match /modules/{moduleId} {
       allow read: if true;
       allow write: if isAdmin();
@@ -17,9 +43,21 @@ service cloud.firestore {
     match /questions/{questionId} {
       allow read: if true;
       allow write: if isAdmin();
+      match /history/{historyId} {
+        allow read, write: if isAdmin();
+      }
     }
 
-    // Pengaduan: siapa pun boleh mengirim (termasuk guest), hanya admin yang boleh membaca/mengubah
+    // ---------- Usulan soal dari kontributor ----------
+    match /proposals/{proposalId} {
+      allow create: if isStaff() && request.resource.data.proposedBy == myEmail()
+                    && request.resource.data.status == 'pending';
+      allow read:   if isAdmin() || (isStaff() && resource.data.proposedBy == myEmail());
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (isStaff() && resource.data.proposedBy == myEmail());
+    }
+
+    // ---------- Pengaduan: siapa pun boleh mengirim; hanya admin yang membaca/mengelola ----------
     match /reports/{reportId} {
       allow create: if request.resource.data.status == 'open'
                     && request.resource.data.description is string
@@ -27,7 +65,7 @@ service cloud.firestore {
       allow read, update, delete: if isAdmin();
     }
 
-    // Sesi latihan: hanya milik user yang bersangkutan
+    // ---------- Sesi latihan: milik pengguna masing-masing ----------
     match /users/{uid}/sessions/{sessionId} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }

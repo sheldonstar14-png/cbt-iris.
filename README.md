@@ -1,0 +1,76 @@
+# CBT Iris — bank soal latihan (CBT + Praktikum)
+
+Situs latihan soal berbasis HTML/JS murni + Firebase (Auth Google, Firestore) + Cloudinary (gambar).
+**Tidak ada email admin/penerima notifikasi yang ditulis di kode.** Semua diatur dari Firestore lewat Panel Pengelola.
+
+## Struktur
+| File | Fungsi |
+|---|---|
+| `js/site-config.js` | **Satu-satunya file konfigurasi**: Firebase, Cloudinary, nama situs bawaan |
+| `index.html`, `js/app.js` | Halaman latihan untuk pengguna |
+| `admin.html`, `js/admin.js` | Panel Pengelola (owner / admin / kontributor) |
+| `setup.html`, `js/setup.js` | Klaim akun owner pertama |
+| `firestore.rules` | Aturan keamanan berbasis peran |
+| `firebase.json` | Konfigurasi Hosting + rules |
+| `apps-script/` | Notifikasi email laporan soal |
+| `templates/template-format-iris.txt` | Template format soal |
+
+## 1. Menyiapkan Firebase (sekali saja)
+1. Firebase Console → buat proyek → **Build → Authentication → Sign-in method → Google** (aktifkan).
+2. **Build → Firestore Database → Create database**.
+3. **Project settings → Your apps → Web app** → salin `firebaseConfig` ke `js/site-config.js`.
+4. Cloudinary → Settings → Upload → **Upload presets → Add → Signing Mode: Unsigned**. Isi `cloudName` & `uploadPreset` di `site-config.js`.
+5. Ubah `defaultSiteName` bila perlu.
+
+## 2. Deploy ke Firebase Hosting
+```bash
+npm install -g firebase-tools
+firebase login
+firebase use --add        # pilih proyek
+firebase deploy --only firestore:rules,hosting
+```
+Domain `<proyek>.web.app` otomatis diizinkan untuk login Google. Domain kustom: Authentication → Settings → Authorized domains.
+
+## 3. Klaim owner — LAKUKAN SEGERA setelah deploy
+Buka `https://<situs>/setup.html`, login, tekan **Jadikan saya Owner**. Siapa pun yang membuka halaman ini lebih dulu menjadi owner, jadi jangan tunda. Setelah itu halaman otomatis terkunci oleh rules.
+
+## 4. Peran
+| Peran | Bisa |
+|---|---|
+| Owner | Semua, termasuk menambah/menghapus admin & owner |
+| Admin | Kelola modul/soal, setujui usulan, laporan, pengaturan, tambah kontributor |
+| Kontributor | Hanya mengusulkan soal (masuk antrean persetujuan) |
+
+Tambahkan anggota di **Panel → Tim & Pengaturan** (berdasarkan email Google). Pengguna biasa tidak perlu peran.
+
+## 5. Format Iris (format soal seragam)
+Unduh template di Panel (tombol *Template Format Iris*) atau salin *Prompt AI* untuk meminta AI memformat materi. Aturan:
+- Pisahkan soal dengan `---`. Satu label per baris: `Label: isi`.
+- Label: `Topik, Soal, Gambar, Sumber, A–E, Kunci, Pembahasan, Penjelasan A–E, Mnemonic, Catatan, Hint`.
+- Jawaban ganda: `Kunci: A, C`.
+- Praktikum: `Tipe: praktikum` + `Kolom 1 (Label): jawaban | sinonim`; tambahkan `[kata kunci]` setelah label untuk kolom deskriptif.
+- Baris tanpa label otomatis menyambung ke label sebelumnya.
+Tombol **Cek Format** menampilkan galat/peringatan per nomor baris sebelum disimpan. Format JSON dan catatan-belajar PDF (mis. Tabul UTB) tetap dikenali.
+
+## 6. Notifikasi email laporan soal (opsional)
+1. Buka <https://script.google.com> → Project baru. Salin isi `apps-script/Code.gs`. Di *Project Settings* centang **Show appsscript.json** lalu salin `apps-script/appsscript.json`.
+2. *Project Settings → Google Cloud Platform (GCP) Project → Change project* → isi **nomor proyek** Firebase-mu. (Firebase Console → Project settings → Project number.)
+3. Di Google Cloud Console proyek yang sama, aktifkan **Cloud Firestore API**.
+4. *Project Settings → Script properties*: tambah `PROJECT_ID` = ID proyek Firebase (mis. `cbt-iris`). Opsional `SITE_URL` = alamat situs.
+5. Jalankan fungsi `setupTrigger` sekali (setujui izin). Pemicu berjalan tiap 5 menit. Akun yang menjalankan harus memiliki akses ke proyek Firebase (owner/editor).
+6. Isi daftar email penerima di **Panel → Tim & Pengaturan** (boleh lebih dari satu; kosong = tanpa email).
+
+Laporan pada soal yang sama digabung dalam satu email. Laporan lama (sebelum fitur ini) tidak ikut dikirim.
+
+## 7. Perawatan
+- **Arsipkan modul** semester lama (Panel → Daftar Modul → Status = Diarsipkan): hilang dari pengguna tapi data aman. Hapus hanya bila perlu; **Ekspor** dulu untuk cadangan JSON.
+- Soal yang diarsipkan/diedit menaikkan versi modul, sehingga cache di perangkat pengguna otomatis diperbarui.
+- Riwayat perubahan tiap soal terlihat di jendela Edit.
+
+## Catatan keamanan
+Kunci jawaban dikirim ke browser (cocok untuk latihan, bukan ujian sungguhan). `apiKey` Firebase dan preset Cloudinary unsigned memang publik; keamanan data dijaga `firestore.rules`.
+
+## Tes
+```bash
+node tests/core.test.mjs && node tests/iris.test.mjs && node tests/apps-script.test.mjs
+```

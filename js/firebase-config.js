@@ -1,5 +1,6 @@
 // ============================================================================
-// CBT IRIS — FIREBASE CONFIGURATION & SERVICE WRAPPER (SDK v13.4.0)
+// CBT IRIS — FIREBASE INIT & LAYANAN DATABASE (IrisDB)
+// Konfigurasi ada di js/site-config.js. Tidak ada email/admin yang ditulis di kode.
 // ============================================================================
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
@@ -27,18 +28,9 @@ import {
   increment,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+import { SITE_CONFIG } from "./site-config.js";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyD7ODaDCHNj8ve1pjorU3r4mjV3eAm_voA",
-  authDomain: "cbt-iris.firebaseapp.com",
-  projectId: "cbt-iris",
-  storageBucket: "cbt-iris.firebasestorage.app",
-  messagingSenderId: "303489545196",
-  appId: "1:303489545196:web:6b5a811622b636ea0206c9",
-  measurementId: "G-4NYZ7HJBFR"
-};
-
-const app = initializeApp(firebaseConfig);
+const app = initializeApp(SITE_CONFIG.firebase);
 let analytics = null;
 try {
   analytics = getAnalytics(app);
@@ -57,208 +49,346 @@ window.IrisFirebase = {
   auth,
   db,
   googleProvider,
-  sdk: {
-    GoogleAuthProvider,
-    signInWithPopup,
-    signOut,
-    onAuthStateChanged,
-    collection,
-    doc,
-    getDoc,
-    getDocs,
-    setDoc,
-    addDoc,
-    updateDoc,
-    deleteDoc,
-    query,
-    where,
-    writeBatch,
-    increment,
-    serverTimestamp
-  }
+  sdk: { GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
 };
 
-// ============================================================================
-// HELPER LAYANAN DATABASE TERPADU (MODULES, QUESTIONS, SESSIONS, REPORTS)
-// ============================================================================
+// ---------------------------------------------------------------------------
+// HELPER INTERNAL
+// ---------------------------------------------------------------------------
+const CHUNK = 400; // writeBatch maksimal 500 operasi
+const lc = s => String(s || "").trim().toLowerCase();
+const plain = obj => JSON.parse(JSON.stringify(obj ?? {})); // buang undefined (ditolak Firestore)
+const stripPrivate = obj => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => !k.startsWith("_")));
+const toData = d => {
+  const { updated_at, created_at, resolved_at, ...rest } = d.data(); // buang Timestamp agar aman di-cache
+  return { id: d.id, ...rest };
+};
+const byOrder = (a, b) => (a.order ?? a.createdAtMs ?? 999999) - (b.order ?? b.createdAtMs ?? 999999);
 
 export const IrisDB = {
-  // 1. Ambil semua modul
+  /* ===================== MODUL ===================== */
   async fetchModules() {
     const snap = await getDocs(collection(db, "modules"));
-    return snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+    return snap.docs.map(toData).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
   },
 
-  // 2. Simpan / Buat modul baru
-  async saveModule(modData) {
-    const modId = modData.id || `mod_${Date.now().toString(36)}`;
+  async saveModule(m) {
+    const id = m.id || `mod_${Date.now().toString(36)}`;
     const payload = {
-      id: modId,
-      title: modData.title || "Modul Tanpa Judul",
-      type: modData.type || "cbt",
-      description: modData.description || "",
-      questionCount: Number(modData.questionCount || 0),
-      createdAtMs: modData.createdAtMs || Date.now(),
+      id,
+      title: m.title || "Modul Tanpa Judul",
+      type: m.type || "cbt",
+      description: m.description || "",
+      status: m.status || "active", // active | archived | draft
+      questionCount: Number(m.questionCount || 0),
+      version: 1,
+      createdAtMs: m.createdAtMs || Date.now(),
       updated_at: serverTimestamp()
     };
-    await setDoc(doc(db, "modules", modId), payload, { merge: true });
+    await setDoc(doc(db, "modules", id), payload, { merge: true });
     return payload;
   },
 
-  // 3. Ambil semua soal pada modul tertentu (kompatibel moduleId & module_id)
-  async fetchQuestionsByModule(moduleId) {
-    const colRef = collection(db, "questions");
-    // Semua soal baru menyimpan moduleId & module_id. Query kedua (data lama) hanya
-    // dijalankan bila yang pertama kosong, supaya jumlah pembacaan Firestore tidak dobel.
-    let snap = await getDocs(query(colRef, where("moduleId", "==", moduleId)));
-    if (snap.empty) snap = await getDocs(query(colRef, where("module_id", "==", moduleId)));
-
-    const map = new Map();
-    snap.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() }));
-
-    return Array.from(map.values()).sort(
-      (a, b) => (a.order ?? a.createdAtMs ?? 999999) - (b.order ?? b.createdAtMs ?? 999999)
-    );
+  async updateModule(id, patch) {
+    await setDoc(doc(db, "modules", id), { ...plain(patch), version: increment(1), updated_at: serverTimestamp() }, { merge: true });
   },
 
-  // 4. Simpan batch soal ke Firestore & perbarui questionCount modul
-  async saveQuestionsBatch(moduleId, questionsArray) {
-    if (!moduleId || !Array.isArray(questionsArray) || questionsArray.length === 0) return;
+  async deleteModule(id) {
+    const qs = await this.fetchQuestionsByModule(id);
+    for (let i = 0; i < qs.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      qs.slice(i, i + CHUNK).forEach(q => batch.delete(doc(db, "questions", q.id)));
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, "modules", id));
+  },
 
+  // Naikkan versi modul → cache di perangkat pengguna otomatis kedaluwarsa
+  async recountModule(id) {
+    const qs = await this.fetchQuestionsByModule(id);
+    const count = qs.filter(q => !q.archived).length;
+    await setDoc(doc(db, "modules", id), { questionCount: count, version: increment(1), updated_at: serverTimestamp() }, { merge: true });
+    return count;
+  },
+
+  /* ===================== SOAL ===================== */
+  async fetchQuestionsByModule(moduleId) {
+    const colRef = collection(db, "questions");
+    // Soal baru menyimpan moduleId & module_id. Query data lama hanya jika yang pertama kosong.
+    let snap = await getDocs(query(colRef, where("moduleId", "==", moduleId)));
+    if (snap.empty) snap = await getDocs(query(colRef, where("module_id", "==", moduleId)));
+    return snap.docs.map(toData).sort(byOrder);
+  },
+
+  async saveQuestionsBatch(moduleId, questions, user) {
+    if (!moduleId || !Array.isArray(questions) || questions.length === 0) return 0;
     const existing = await this.fetchQuestionsByModule(moduleId);
-    // Pakai nomor urut tertinggi (bukan jumlah soal) agar tidak bentrok setelah ada soal yang dihapus
     const baseOrder = existing.reduce((mx, q) => Math.max(mx, Number(q.order) || 0), 0);
 
-    // Firestore writeBatch maksimal 500 operasi per batch
-    const chunkSize = 400;
-    for (let i = 0; i < questionsArray.length; i += chunkSize) {
-      const chunk = questionsArray.slice(i, i + chunkSize);
+    for (let i = 0; i < questions.length; i += CHUNK) {
       const batch = writeBatch(db);
-
-      chunk.forEach((q, idx) => {
-        const qRef = doc(collection(db, "questions"));
-        batch.set(qRef, {
-          ...q,
+      questions.slice(i, i + CHUNK).forEach((q, idx) => {
+        batch.set(doc(collection(db, "questions")), {
+          ...plain(stripPrivate(q)),
           moduleId,
           module_id: moduleId,
+          archived: false,
           order: baseOrder + i + idx + 1,
           createdAtMs: Date.now() + i + idx,
+          createdBy: lc(user?.email),
           updated_at: serverTimestamp()
         });
       });
-
       await batch.commit();
     }
-
-    const totalNow = existing.length + questionsArray.length;
-    await setDoc(
-      doc(db, "modules", moduleId),
-      { questionCount: totalNow, updated_at: serverTimestamp() },
-      { merge: true }
-    );
+    await this.recountModule(moduleId);
+    return questions.length;
   },
 
-  // 5. Edit / Perbarui 1 soal
-  async updateQuestion(moduleId, questionId, updates) {
-    const qRef = doc(db, "questions", questionId);
-    await updateDoc(qRef, {
-      ...updates,
+  // Simpan perubahan + catat riwayat (siapa, kapan, field apa, nilai sebelumnya)
+  async updateQuestion(moduleId, questionId, updates, { user, before } = {}) {
+    const changed = Object.keys(updates).filter(k => JSON.stringify(updates[k] ?? "") !== JSON.stringify(before?.[k] ?? ""));
+    const batch = writeBatch(db);
+    batch.update(doc(db, "questions", questionId), {
+      ...plain(updates),
       moduleId,
       module_id: moduleId,
+      updatedBy: lc(user?.email),
+      updatedAtMs: Date.now(),
       updated_at: serverTimestamp()
     });
+    if (changed.length > 0) {
+      const snapshot = {};
+      changed.forEach(k => (snapshot[k] = before?.[k] ?? null));
+      batch.set(doc(collection(db, "questions", questionId, "history")), {
+        by: lc(user?.email),
+        atMs: Date.now(),
+        changed,
+        before: plain(snapshot)
+      });
+    }
+    await batch.commit();
+    await setDoc(doc(db, "modules", moduleId), { version: increment(1), updated_at: serverTimestamp() }, { merge: true });
   },
 
-  // 6. Hapus 1 soal & sinkronkan jumlah soal modul
+  async fetchQuestionHistory(questionId) {
+    const snap = await getDocs(collection(db, "questions", questionId, "history"));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.atMs || 0) - (a.atMs || 0));
+  },
+
+  // Soft-delete: soal disembunyikan dari pengguna tapi tetap tersimpan
+  async setQuestionArchived(moduleId, questionId, archived, user) {
+    await updateDoc(doc(db, "questions", questionId), {
+      archived: Boolean(archived),
+      updatedBy: lc(user?.email),
+      updatedAtMs: Date.now(),
+      updated_at: serverTimestamp()
+    });
+    await this.recountModule(moduleId);
+  },
+
   async deleteQuestion(moduleId, questionId) {
     await deleteDoc(doc(db, "questions", questionId));
-    if (moduleId) {
-      const remaining = await this.fetchQuestionsByModule(moduleId);
-      await setDoc(
-        doc(db, "modules", moduleId),
-        { questionCount: remaining.length, updated_at: serverTimestamp() },
-        { merge: true }
-      );
-    }
+    if (moduleId) await this.recountModule(moduleId);
   },
 
-  // 7. Kirim laporan pengaduan soal
-  async submitQuestionReport(reportPayload) {
-    const docRef = await addDoc(collection(db, "reports"), {
-      ...reportPayload,
+  async exportModule(moduleId) {
+    const [modSnap, questions] = await Promise.all([getDoc(doc(db, "modules", moduleId)), this.fetchQuestionsByModule(moduleId)]);
+    return { module: modSnap.exists() ? toData(modSnap) : { id: moduleId }, questions };
+  },
+
+  /* ===================== USULAN KONTRIBUTOR ===================== */
+  async submitProposals(moduleId, moduleTitle, questions, user) {
+    for (let i = 0; i < questions.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      questions.slice(i, i + CHUNK).forEach(q => {
+        batch.set(doc(collection(db, "proposals")), {
+          ...plain(stripPrivate(q)),
+          moduleId,
+          moduleTitle: moduleTitle || "",
+          proposedBy: lc(user?.email),
+          proposedByName: user?.displayName || "",
+          status: "pending",
+          createdAtMs: Date.now()
+        });
+      });
+      await batch.commit();
+    }
+    return questions.length;
+  },
+
+  async fetchProposals() {
+    const snap = await getDocs(collection(db, "proposals"));
+    return snap.docs.map(toData).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+  },
+
+  async fetchMyProposals(email) {
+    const snap = await getDocs(query(collection(db, "proposals"), where("proposedBy", "==", lc(email))));
+    return snap.docs.map(toData).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  },
+
+  async approveProposal(p, user) {
+    const { id, moduleTitle, proposedBy, proposedByName, status, createdAtMs, reason, reviewedBy, ...q } = p;
+    const batch = writeBatch(db);
+    batch.set(doc(collection(db, "questions")), {
+      ...plain(q),
+      moduleId: p.moduleId,
+      module_id: p.moduleId,
+      archived: false,
+      order: Date.now(),
+      createdAtMs: Date.now(),
+      createdBy: proposedBy || "",
+      approvedBy: lc(user?.email),
+      updated_at: serverTimestamp()
+    });
+    batch.delete(doc(db, "proposals", id));
+    await batch.commit();
+    await this.recountModule(p.moduleId);
+  },
+
+  async rejectProposal(id, reason, user) {
+    await updateDoc(doc(db, "proposals", id), { status: "rejected", reason: String(reason || ""), reviewedBy: lc(user?.email) });
+  },
+
+  async deleteProposal(id) {
+    await deleteDoc(doc(db, "proposals", id));
+  },
+
+  /* ===================== PENGADUAN ===================== */
+  async submitQuestionReport(payload) {
+    const ref = await addDoc(collection(db, "reports"), {
+      ...plain(payload),
       status: "open",
+      notified: false, // dibaca oleh Apps Script notifikasi
       createdAtMs: Date.now(),
       created_at: serverTimestamp()
     });
-    return docRef.id;
+    return ref.id;
   },
 
-  // 8. Ambil semua laporan pengaduan soal (untuk Admin)
   async fetchQuestionReports() {
     const snap = await getDocs(collection(db, "reports"));
-    return snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.createdAtMs || b.created_at?.seconds * 1000 || 0) - (a.createdAtMs || a.created_at?.seconds * 1000 || 0));
+    return snap.docs.map(toData).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   },
 
-  // 9. Tandai laporan selesai
-  async resolveQuestionReport(reportId) {
-    await updateDoc(doc(db, "reports", reportId), {
-      status: "resolved",
-      resolved_at: serverTimestamp()
+  async resolveReports(ids) {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      ids.slice(i, i + CHUNK).forEach(id => batch.update(doc(db, "reports", id), { status: "resolved", resolved_at: serverTimestamp() }));
+      await batch.commit();
+    }
+  },
+
+  /* ===================== PERAN (roles/{email}) ===================== */
+  async getRole(email) {
+    if (!email) return null;
+    try {
+      const snap = await getDoc(doc(db, "roles", lc(email)));
+      return snap.exists() ? { email: snap.id, ...snap.data() } : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async listRoles() {
+    const snap = await getDocs(collection(db, "roles"));
+    return snap.docs.map(d => ({ email: d.id, ...d.data() })).sort((a, b) => String(a.role).localeCompare(String(b.role)) || a.email.localeCompare(b.email));
+  },
+
+  async setRole(email, { role, name }, by) {
+    await setDoc(doc(db, "roles", lc(email)), { role, name: name || "", addedBy: lc(by?.email), addedAtMs: Date.now() }, { merge: true });
+  },
+
+  async removeRole(email) {
+    await deleteDoc(doc(db, "roles", lc(email)));
+  },
+
+  /* ===================== PENGATURAN ===================== */
+  async isInitialized() {
+    try {
+      return (await getDoc(doc(db, "settings", "public"))).exists();
+    } catch {
+      return false;
+    }
+  },
+
+  async getPublicSettings() {
+    try {
+      const s = await getDoc(doc(db, "settings", "public"));
+      return s.exists() ? s.data() : {};
+    } catch {
+      return {};
+    }
+  },
+
+  async savePublicSettings(patch) {
+    await setDoc(doc(db, "settings", "public"), { ...plain(patch), updated_at: serverTimestamp() }, { merge: true });
+  },
+
+  async getPrivateSettings() {
+    try {
+      const s = await getDoc(doc(db, "settings", "private"));
+      return s.exists() ? s.data() : {};
+    } catch {
+      return {};
+    }
+  },
+
+  async savePrivateSettings(patch) {
+    await setDoc(doc(db, "settings", "private"), { ...plain(patch), updated_at: serverTimestamp() }, { merge: true });
+  },
+
+  // Dipakai setup.html: pengguna pertama menjadi owner (hanya diizinkan bila belum diinisialisasi)
+  async claimOwnership(user) {
+    const email = lc(user?.email);
+    const batch = writeBatch(db);
+    batch.set(doc(db, "roles", email), { role: "owner", name: user?.displayName || "", addedAtMs: Date.now() });
+    batch.set(doc(db, "settings", "public"), {
+      initialized: true,
+      siteName: SITE_CONFIG.defaultSiteName,
+      announcement: { enabled: false, text: "" },
+      createdBy: email
     });
+    await batch.commit();
   },
 
-  // 10. Simpan sesi latihan user ke Cloud Firestore
+  /* ===================== SESI LATIHAN PENGGUNA ===================== */
   async saveUserSession(uid, sessionId, payload) {
     if (!uid || !sessionId) return;
-    await setDoc(doc(db, "users", uid, "sessions", sessionId), {
-      ...payload,
-      updated_at: serverTimestamp()
-    }, { merge: true });
+    await setDoc(doc(db, "users", uid, "sessions", sessionId), { ...payload, updated_at: serverTimestamp() }, { merge: true });
   },
 
-  // 11. Ambil daftar sesi latihan user
   async fetchUserSessions(uid) {
     if (!uid) return [];
     const snap = await getDocs(collection(db, "users", uid, "sessions"));
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    return snap.docs.map(toData);
   },
 
-  // 12. Hapus sesi latihan user
   async deleteUserSession(uid, sessionId) {
     if (!uid || !sessionId) return;
     await deleteDoc(doc(db, "users", uid, "sessions", sessionId));
   },
 
-  // 13. Upload gambar ke Cloudinary (Gratis & cepat)
+  /* ===================== UPLOAD GAMBAR (CLOUDINARY) ===================== */
   async uploadPreparatImage(fileOrBlob, fileName, folder = "preparat") {
-    const CLOUD_NAME = "sjmtyk3d";
-    const UPLOAD_PRESET = "cbt_iris_preset";
-
+    const { cloudName, uploadPreset, baseFolder } = SITE_CONFIG.cloudinary;
     const formData = new FormData();
     formData.append("file", fileOrBlob, fileName);
-    formData.append("upload_preset", UPLOAD_PRESET);
-    formData.append("folder", `cbt-iris/${folder}`);
+    formData.append("upload_preset", uploadPreset);
+    formData.append("folder", `${baseFolder || "cbt-iris"}/${folder}`);
 
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`, {
-      method: "POST",
-      body: formData
-    });
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: "POST", body: formData });
     if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData?.error?.message || "Gagal upload foto ke Cloudinary");
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.error?.message || "Gagal upload foto ke Cloudinary");
     }
-    const data = await res.json();
-    return data.secure_url;
+    return (await res.json()).secure_url;
   }
 };
 
 window.IrisDB = IrisDB;
 export const IrisFirebase = window.IrisFirebase;
-export { app, auth, db };
+export { app, auth, db, SITE_CONFIG };
 export default IrisDB;
 
-console.info("[CBT Iris] Firebase SDK v13.4.0 & IrisDB siap digunakan:", firebaseConfig.projectId);
+console.info("[CBT Iris] Firebase & IrisDB siap:", SITE_CONFIG.firebase.projectId);

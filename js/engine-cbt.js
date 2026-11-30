@@ -1,9 +1,9 @@
 // ============================================================================
 // CBT IRIS — ENGINE CBT (RENDER + PENILAIAN) & HELPER BERSAMA
 // Tidak bergantung pada state.js. Semua status dikirim lewat parameter.
-// Skema soal yang dipakai (sama dengan hasil admin-importer):
+// Skema soal yang dipakai (sama dengan hasil parser):
 //   { engineType:"cbt", topic, question, imageUrl, options:{A..E}, correctAnswers:[..],
-//     explanation, mnemonic, buzzword, hint }
+//     explanation, mnemonic, note, source, hint }
 // Field lama (vignette, image_url, answer_key, buzzwords) tetap dibaca sebagai fallback.
 // ============================================================================
 
@@ -31,11 +31,13 @@ export function getImageUrl(q) {
   return String(q?.imageUrl || q?.image_url || "").trim();
 }
 
-export function getBuzzwords(q) {
+// Catatan tambahan per soal (menggantikan "buzzword"). Data lama tetap terbaca sebagai fallback.
+export function getNote(q) {
+  const direct = String(q?.note || "").trim();
+  if (direct) return direct;
   const raw = q?.buzzwords ?? q?.buzzword;
-  if (Array.isArray(raw)) return raw.map(s => String(s).trim()).filter(Boolean);
-  if (typeof raw === "string") return raw.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
-  return [];
+  if (Array.isArray(raw)) return raw.map(s => String(s).trim()).filter(Boolean).join(", ");
+  return typeof raw === "string" ? raw.trim() : "";
 }
 
 export function getOptions(q) {
@@ -232,7 +234,8 @@ export function renderCBTEngine(container, q, ans, { submitted = false, reveal =
 export function buildStructuredExplanationHTML(question) {
   const explanationText = String(question?.explanation || "").trim() || "Belum ada pembahasan tertulis untuk soal ini.";
   const mnemonicText = question?.mnemonic ? String(question.mnemonic).trim() : "";
-  const buzzwords = getBuzzwords(question);
+  const noteText = getNote(question);
+  const sourceText = String(question?.source || "").trim();
 
   const mnemonicBlock = mnemonicText
     ? `<div class="rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/80 p-3.5">
@@ -243,20 +246,17 @@ export function buildStructuredExplanationHTML(question) {
        </div>`
     : "";
 
-  const buzzwordBlock = buzzwords.length
+  const noteBlock = noteText
     ? `<div class="rounded-xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800/80 p-3.5">
-         <p class="font-display font-bold text-xs uppercase tracking-wider text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5 mb-2">
-           <i class="fa-solid fa-key text-indigo-500"></i> Buzzword & Kata Kunci
+         <p class="font-display font-bold text-xs uppercase tracking-wider text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5 mb-1">
+           <i class="fa-solid fa-note-sticky text-indigo-500"></i> Catatan
          </p>
-         <div class="flex flex-wrap gap-1.5">
-           ${buzzwords
-             .map(
-               bw =>
-                 `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-100 dark:bg-indigo-900/70 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">${escapeHTML(bw)}</span>`
-             )
-             .join("")}
-         </div>
+         <p class="text-xs sm:text-sm text-indigo-950 dark:text-indigo-100 leading-relaxed whitespace-pre-line">${escapeHTML(noteText)}</p>
        </div>`
+    : "";
+
+  const sourceBlock = sourceText
+    ? `<p class="text-[11px] text-slate-500 dark:text-slate-400"><i class="fa-solid fa-book-open mr-1"></i>Sumber: ${escapeHTML(sourceText)}</p>`
     : "";
 
   return `
@@ -268,6 +268,7 @@ export function buildStructuredExplanationHTML(question) {
         <p class="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">${escapeHTML(explanationText)}</p>
       </div>
       ${mnemonicBlock}
-      ${buzzwordBlock}
+      ${noteBlock}
+      ${sourceBlock}
     </div>`;
 }

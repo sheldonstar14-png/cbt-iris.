@@ -1,0 +1,36 @@
+---
+Topik: Farmakologi - Obat OTC
+Soal: Pernyataan yang BENAR tentang obat OTC adalah...
+Gambar: https://contoh.com/gambar.png
+Sumber: Kuliah Farmakologi, Blok 3
+A: Dapat dibeli tanpa resep
+B: Tidak dijual bebas di apotek
+C: Bahan aktifnya berbahaya
+D: Mengandung obat daftar O
+E: Boleh dibeli dalam jumlah besar
+Kunci: A
+Pembahasan: OTC adalah obat bebas dan bebas terbatas yang dapat dibeli tanpa resep.
+Penjelasan A: BENAR. Sesuai definisi OTC.
+Penjelasan B: SALAH. OTC justru dijual bebas.
+Mnemonic: O.T.C. = Over The Counter
+Catatan: Obat bebas bertanda lingkaran hijau, bebas terbatas lingkaran biru.
+Hint: Ingat logo lingkaran pada kemasan
+---
+Topik: Farmakologi - Antihipertensi
+Soal: Pilih DUA obat yang aman untuk hipertensi pada kehamilan
+A: Metildopa
+B: Captopril
+C: Nifedipin
+D: Losartan
+E: Lisinopril
+Kunci: A, C
+Pembahasan: ACE inhibitor dan ARB dikontraindikasikan pada kehamilan.
+---
+Tipe: praktikum
+Topik: Parasitologi
+Soal: Identifikasi preparat berikut
+Gambar: https://contoh.com/preparat1.jpg
+Kolom 1 (Spesies): Plasmodium falciparum | P. falciparum
+Kolom 2 (Stadium): Trofozoit cincin | ring
+Kolom 3 (Ciri) [kata kunci]: banana | gametosit
+Pembahasan: Gametosit berbentuk pisang (banana) khas P. falciparum.
