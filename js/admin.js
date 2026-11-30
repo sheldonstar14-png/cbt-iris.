@@ -712,6 +712,7 @@ function openEdit(q) {
   $("edSource").value = q.source || "";
   $("edQuestion").value = qText(q);
   $("edImage").value = q.imageUrl || q.image_url || "";
+  $("edImageStatus")?.classList.add("hidden");
   $("edExplanation").value = q.explanation || "";
   $("edMnemonic").value = q.mnemonic || "";
   $("edNote").value = q.note || "";
@@ -763,6 +764,30 @@ function initEditModal() {
   $("editCloseBtn").addEventListener("click", close);
   $("editCancelBtn").addEventListener("click", close);
   $("edImage").addEventListener("input", updateEdPreview);
+  const upEdImage = async (file) => {
+    if (!file || !/^image\//.test(file.type)) { toast("File harus berupa gambar.", "error"); return; }
+    const st = $("edImageStatus");
+    st.textContent = "Mengunggah gambar…"; st.classList.remove("hidden");
+    try {
+      $("edImage").value = await DB().uploadPreparatImage(file, file.name || "gambar.png");
+      updateEdPreview();
+      st.textContent = "Gambar terunggah. Klik Simpan untuk menyimpan soal.";
+      toast("Gambar terunggah.", "success");
+    } catch (err) {
+      st.textContent = "Gagal mengunggah: " + (err.message || err);
+      toast(err.message || "Gagal mengunggah gambar", "error");
+    }
+  };
+  $("edImageFile").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; await upEdImage(f); });
+  $("edImageClear").addEventListener("click", () => { $("edImage").value = ""; updateEdPreview(); $("edImageStatus").classList.add("hidden"); });
+  const box = $("edImageBox");
+  box.addEventListener("dragover", e => { e.preventDefault(); box.classList.add("ring-2", "ring-teal-400"); });
+  box.addEventListener("dragleave", () => box.classList.remove("ring-2", "ring-teal-400"));
+  box.addEventListener("drop", async e => { e.preventDefault(); box.classList.remove("ring-2", "ring-teal-400"); await upEdImage(e.dataTransfer.files[0]); });
+  $("editModal").addEventListener("paste", async e => {
+    const f = [...(e.clipboardData?.files || [])].find(x => /^image\//.test(x.type));
+    if (f) { e.preventDefault(); await upEdImage(f); }
+  });
   $("edAddSlotBtn").addEventListener("click", () => addSlotRow());
   $("edSlotsBox").addEventListener("click", e => e.target.closest("[data-slot-del]")?.closest(".slot-row")?.remove());
 

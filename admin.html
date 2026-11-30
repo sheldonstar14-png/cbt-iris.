@@ -248,7 +248,15 @@
         <label class="text-[11px] font-semibold">Sumber<input id="edSource" class="inp mt-1" /></label>
       </div>
       <label class="text-[11px] font-semibold block">Soal<textarea id="edQuestion" rows="4" class="inp mt-1"></textarea></label>
-      <label class="text-[11px] font-semibold block">URL Gambar<input id="edImage" class="inp mt-1" /></label>
+      <div id="edImageBox" class="space-y-1">
+        <span class="text-[11px] font-semibold block">Gambar</span>
+        <div class="flex gap-2 items-center">
+          <input id="edImage" class="inp" placeholder="URL gambar, atau klik Unggah / tempel (Ctrl+V) / seret foto ke sini" />
+          <label class="btn btn-g cursor-pointer whitespace-nowrap"><i class="fa-solid fa-upload"></i> Unggah<input id="edImageFile" type="file" accept="image/*" class="hidden" /></label>
+          <button type="button" id="edImageClear" class="btn btn-r whitespace-nowrap" title="Hapus gambar">✕</button>
+        </div>
+        <p id="edImageStatus" class="text-[11px] text-slate-500 hidden"></p>
+      </div>
       <img id="edImagePreview" class="hidden max-h-40 rounded-lg border" alt="" />
       <div id="edCbtBox" class="space-y-2">
         <div id="edOptions" class="space-y-1"></div>
