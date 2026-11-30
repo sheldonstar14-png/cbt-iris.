@@ -31,7 +31,8 @@ const STATE = {
   allQuestions: [],
   selectedTopics: new Set(),
   mode: "instant", // "instant" | "exam"
-  gamification: true,
+  gamification: false, // bawaan: Bebas (tanpa energi)
+  gameOver: false,
   order: "seq", // "seq" | "shuffle"
 
   // Sesi aktif
@@ -286,6 +287,7 @@ async function loadModulesFromFirestore() {
 function applyPublicSettings() {
   const name = STATE.publicSettings.siteName || SITE_CONFIG.defaultSiteName;
   document.title = name;
+  document.querySelectorAll(".siteNameInline").forEach(el => (el.textContent = name));
   ["siteNameHeader", "siteNameCover"].forEach(id => {
     if ($(id)) $(id).textContent = name;
   });
@@ -685,6 +687,7 @@ function startNewSession(questions) {
   STATE.answers = {};
   STATE.bookmarks = new Set();
   STATE.energy = 100;
+  STATE.gameOver = false;
   STATE.streak = 0;
   STATE.maxStreak = 0;
   STATE.timerSec = STATE.quizQuestions.length * 60;
@@ -863,6 +866,15 @@ function handleSubmitCurrentQuestion() {
 
   renderQuestion();
   persistCurrentSession();
+  checkGameOver();
+}
+
+// Energi habis → langsung ke halaman hasil (hanya saat gamifikasi aktif)
+function checkGameOver() {
+  if (!isGamifOn() || STATE.energy > 0 || STATE.gameOver) return;
+  STATE.gameOver = true;
+  showToast("Energi habis — GAME OVER", "error");
+  finishQuiz();
 }
 
 function triggerEnergyPop() {
@@ -1010,6 +1022,7 @@ function initQuizControls() {
         STATE.energy = Math.max(0, STATE.energy - 5);
         STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), hintUsed: true };
         updateStatsAndPalette();
+        checkGameOver();
       }
     } else {
       panel.classList.add("hidden");
@@ -1120,6 +1133,9 @@ async function finishQuiz() {
     badge.className = "mt-4 px-5 py-2 rounded-full font-display font-bold text-sm shadow bg-rose-100 text-rose-700";
     badge.textContent = "Perlu Pengulangan Materi";
   }
+
+  $("gameOverBanner")?.classList.toggle("hidden", !STATE.gameOver);
+  if ($("resultKicker")) $("resultKicker").textContent = STATE.gameOver ? "Game Over" : "Evaluasi Selesai";
 
   $("statCorrect").textContent = correct;
   $("statWrong").textContent = wrong;

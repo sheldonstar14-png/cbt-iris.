@@ -155,6 +155,26 @@
                   <label class="text-[11px] flex items-center gap-1" data-admin><input id="showArchivedChk" type="checkbox" /> Tampilkan yang diarsipkan</label>
                 </div>
               </div>
+              <div class="flex flex-wrap gap-2 items-center text-[11px]">
+                <select id="manageSort" class="inp !w-auto">
+                  <option value="">Urutkan otomatis…</option>
+                  <option value="topic">Berdasarkan topik</option>
+                  <option value="alpha">Abjad soal</option>
+                  <option value="reverse">Balik urutan</option>
+                  <option value="shuffle">Acak</option>
+                </select>
+                <button id="topicManagerBtn" class="btn btn-g"><i class="fa-solid fa-tags"></i> Kelola topik / submodul</button>
+                <label class="flex items-center gap-1"><input id="selectAllChk" type="checkbox" /> Pilih semua</label>
+                <span class="text-slate-500">Seret <i class="fa-solid fa-grip-vertical"></i> atau pakai panah untuk mengubah urutan.</span>
+              </div>
+              <div id="bulkBar" class="hidden flex flex-wrap gap-1.5 items-center rounded-xl bg-brand-50 dark:bg-slate-800 p-2 text-[11px]">
+                <b><span id="bulkCount">0</span> dipilih:</b>
+                <button class="btn btn-g !py-1" data-bulk="topic">Ubah topik</button>
+                <button class="btn btn-g !py-1" data-bulk="move">Pindah modul</button>
+                <button class="btn btn-g !py-1" data-bulk="archive">Arsipkan</button>
+                <button class="btn btn-g !py-1" data-bulk="restore">Pulihkan</button>
+                <button class="btn btn-r !py-1" data-bulk="delete">Hapus permanen</button>
+              </div>
               <div id="manageList" class="space-y-2 text-xs"></div>
             </div>
           </div>
@@ -222,8 +242,9 @@
         <h3 class="font-display font-bold text-sm">Edit Soal</h3>
         <button id="editCloseBtn" class="btn btn-g"><i class="fa-solid fa-xmark"></i></button>
       </div>
+      <label class="text-[11px] font-semibold block">Modul (pindahkan bila perlu)<select id="edModule" class="inp mt-1"></select></label>
       <div class="grid sm:grid-cols-2 gap-2">
-        <label class="text-[11px] font-semibold">Topik<input id="edTopic" class="inp mt-1" /></label>
+        <label class="text-[11px] font-semibold">Topik / submodul<input id="edTopic" list="topicDatalist" class="inp mt-1" /><datalist id="topicDatalist"></datalist></label>
         <label class="text-[11px] font-semibold">Sumber<input id="edSource" class="inp mt-1" /></label>
       </div>
       <label class="text-[11px] font-semibold block">Soal<textarea id="edQuestion" rows="4" class="inp mt-1"></textarea></label>
@@ -232,9 +253,12 @@
       <div id="edCbtBox" class="space-y-2">
         <div id="edOptions" class="space-y-1"></div>
         <label class="text-[11px] font-semibold block">Kunci (huruf, pisahkan koma)<input id="edKeys" class="inp mt-1" placeholder="A atau A, C" /></label>
+        <div class="grid sm:grid-cols-2 gap-2"><div id="edOptExplBox" class="sm:col-span-2 hidden"></div></div>
       </div>
       <div id="edPrakBox" class="space-y-2 hidden">
-        <label class="text-[11px] font-semibold block">Kolom praktikum (JSON)<textarea id="edSlots" rows="6" class="inp mt-1 font-mono"></textarea></label>
+        <div class="text-[11px] font-semibold">Kolom isian praktikum</div>
+        <div id="edSlotsBox" class="space-y-2"></div>
+        <button type="button" id="edAddSlotBtn" class="btn btn-g"><i class="fa-solid fa-plus"></i> Tambah kolom</button>
       </div>
       <label class="text-[11px] font-semibold block">Pembahasan<textarea id="edExplanation" rows="4" class="inp mt-1"></textarea></label>
       <div class="grid sm:grid-cols-2 gap-2">
@@ -250,6 +274,43 @@
     </div>
   </div>
 
+  <!-- ============ MODAL EDIT MODUL ============ -->
+  <div id="modEditModal" class="hidden fixed inset-0 z-[90] bg-black/60 flex items-start justify-center overflow-y-auto p-4">
+    <div class="card w-full max-w-md space-y-3 my-10">
+      <div class="flex items-center justify-between"><h3 class="font-display font-bold text-sm">Edit Modul</h3>
+        <button id="modEditClose" class="btn btn-g"><i class="fa-solid fa-xmark"></i></button></div>
+      <label class="text-[11px] font-semibold block">Nama modul<input id="meTitle" class="inp mt-1" /></label>
+      <label class="text-[11px] font-semibold block">Keterangan / subjudul<textarea id="meDesc" rows="3" class="inp mt-1"></textarea></label>
+      <label class="text-[11px] font-semibold block">Tipe soal
+        <select id="meType" class="inp mt-1"><option value="cbt">CBT</option><option value="praktikum">Praktikum</option></select></label>
+      <label class="text-[11px] font-semibold block">Status
+        <select id="meStatus" class="inp mt-1"><option value="active">Aktif</option><option value="draft">Draf</option><option value="archived">Diarsipkan</option></select></label>
+      <div class="flex justify-end gap-2"><button id="modEditCancel" class="btn btn-g">Batal</button><button id="modEditSave" class="btn btn-ok">Simpan</button></div>
+    </div>
+  </div>
+
+  <!-- ============ MODAL TOPIK / SUBMODUL ============ -->
+  <div id="topicModal" class="hidden fixed inset-0 z-[90] bg-black/60 flex items-start justify-center overflow-y-auto p-4">
+    <div class="card w-full max-w-lg space-y-3 my-10">
+      <div class="flex items-center justify-between"><h3 class="font-display font-bold text-sm">Topik / Submodul</h3>
+        <button id="topicClose" class="btn btn-g"><i class="fa-solid fa-xmark"></i></button></div>
+      <p class="text-[11px] text-slate-500">Ganti nama topik untuk seluruh soal di modul ini. Bila nama baru sudah ada, kedua topik otomatis digabung.</p>
+      <div id="topicList" class="space-y-1.5 text-xs max-h-[55vh] overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <script>
+    // Penjaga: bila skrip gagal dimuat/berjalan, tampilkan galatnya di kartu (bukan macet di "Memeriksa akses…")
+    (function () {
+      function fail(msg) {
+        var m = document.getElementById("gateMsg"), t = document.getElementById("gateTitle");
+        if (m && !window.__irisReady) { t.textContent = "Panel gagal dimuat"; m.textContent = msg; m.style.color = "#e11d48"; }
+      }
+      window.addEventListener("error", function (e) { fail((e.message || "Galat skrip") + (e.filename ? " (" + e.filename.split("/").pop() + ":" + e.lineno + ")" : "")); });
+      window.addEventListener("unhandledrejection", function (e) { fail(String((e.reason && e.reason.message) || e.reason)); });
+      setTimeout(function () { fail("Tidak ada respons dari Firebase. Buka Console (F12) untuk detail, lalu coba muat ulang dengan Ctrl+Shift+R."); }, 10000);
+    })();
+  </script>
   <script type="module" src="js/admin.js"></script>
 </body>
 </html>

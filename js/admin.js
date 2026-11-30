@@ -17,6 +17,8 @@ const S = {
   modules: [],
   queue: [], // draf hasil parse
   managed: [], // soal modul yang sedang dikelola
+  sel: new Set(), // id soal terpilih (aksi massal)
+  drag: null,
   editing: null,
   proposals: [],
   reports: []
@@ -154,7 +156,7 @@ function renderModuleList() {
             <select data-mod-status="${esc(m.id)}" class="inp !w-auto !py-1 !text-[11px]">
               ${Object.entries(STATUS_LABEL).map(([k, v]) => `<option value="${k}" ${k === st ? "selected" : ""}>${v}</option>`).join("")}
             </select>
-            <button class="btn btn-g !py-1" data-mod-rename="${esc(m.id)}">Ubah nama</button>
+            <button class="btn btn-g !py-1" data-mod-edit="${esc(m.id)}">Edit</button>
             <button class="btn btn-g !py-1" data-mod-export="${esc(m.id)}">Ekspor</button>
             <button class="btn btn-r !py-1" data-mod-del="${esc(m.id)}">Hapus</button>
           </div>`
@@ -194,10 +196,8 @@ function initModules() {
     const b = e.target.closest("button");
     if (!b) return;
     const d = b.dataset;
-    if (d.modRename) {
-      const m = modById(d.modRename);
-      const t = prompt("Nama modul baru:", m?.title || "");
-      if (t && t.trim()) guard(b, async () => { await DB().updateModule(m.id, { title: t.trim() }); await loadModules(); toast("Nama diubah.", "success"); });
+    if (d.modEdit) {
+      openModEdit(modById(d.modEdit));
     } else if (d.modExport) {
       guard(b, async () => {
         const data = await DB().exportModule(d.modExport);
@@ -444,55 +444,260 @@ async function loadManager() {
   renderManager();
 }
 
-function renderManager() {
-  const mod = modById($("manageModuleSelect").value);
+function visibleManaged() {
   const term = $("manageSearch").value.trim().toLowerCase();
   const showArch = $("showArchivedChk").checked;
-  const list = S.managed.filter(q => (showArch || !q.archived) && (!term || (qText(q) + " " + (q.topic || "")).toLowerCase().includes(term)));
+  return S.managed.filter(q => (showArch || !q.archived) && (!term || (qText(q) + " " + (q.topic || "")).toLowerCase().includes(term)));
+}
+
+function renderManager() {
+  const mod = modById($("manageModuleSelect").value);
+  const list = visibleManaged();
+  S.sel = new Set([...S.sel].filter(id => S.managed.some(q => q.id === id)));
   $("manageList").innerHTML =
     list.length === 0
       ? `<p class="text-slate-400 italic">Tidak ada soal.</p>`
       : list
           .map(
-            (q, i) => `<div class="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 ${q.archived ? "opacity-60" : ""}">
-        <div class="font-semibold">${i + 1}. ${esc(qText(q).slice(0, 180))} ${q.archived ? `<span class="text-amber-600">(diarsipkan)</span>` : ""}</div>
-        <div class="text-[11px] text-slate-500">${esc(q.topic || "")} · ${isPrak(q, mod) ? "Praktikum" : "CBT"}${q.createdBy ? " · oleh " + esc(q.createdBy) : ""}</div>
-        <div class="flex gap-1 mt-1.5 flex-wrap">
-          <button class="btn btn-g !py-1" data-q-edit="${esc(q.id)}">Edit</button>
-          <button class="btn btn-g !py-1" data-q-arch="${esc(q.id)}">${q.archived ? "Pulihkan" : "Arsipkan"}</button>
-          <button class="btn btn-r !py-1" data-q-del="${esc(q.id)}">Hapus permanen</button>
+            (q, i) => `<div draggable="true" data-qid="${esc(q.id)}" class="qrow rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 flex gap-2 ${q.archived ? "opacity-60" : ""}">
+        <div class="flex flex-col items-center gap-1 pt-0.5 select-none">
+          <input type="checkbox" data-q-sel="${esc(q.id)}" ${S.sel.has(q.id) ? "checked" : ""} />
+          <span class="cursor-grab text-slate-400" title="Seret untuk mengubah urutan"><i class="fa-solid fa-grip-vertical"></i></span>
+        </div>
+        <div class="flex-1 min-w-0">
+          <div class="font-semibold">${i + 1}. ${esc(qText(q).slice(0, 180))} ${q.archived ? `<span class="text-amber-600">(diarsipkan)</span>` : ""}</div>
+          <div class="text-[11px] text-slate-500">${esc(q.topic || "")} · ${isPrak(q, mod) ? "Praktikum" : "CBT"}${q.createdBy ? " · oleh " + esc(q.createdBy) : ""}</div>
+          <div class="flex gap-1 mt-1.5 flex-wrap">
+            <button class="btn btn-g !py-1" data-q-up="${esc(q.id)}" title="Naikkan"><i class="fa-solid fa-arrow-up"></i></button>
+            <button class="btn btn-g !py-1" data-q-down="${esc(q.id)}" title="Turunkan"><i class="fa-solid fa-arrow-down"></i></button>
+            <button class="btn btn-g !py-1" data-q-edit="${esc(q.id)}">Edit</button>
+            <button class="btn btn-g !py-1" data-q-dup="${esc(q.id)}">Gandakan</button>
+            <button class="btn btn-g !py-1" data-q-arch="${esc(q.id)}">${q.archived ? "Pulihkan" : "Arsipkan"}</button>
+            <button class="btn btn-r !py-1" data-q-del="${esc(q.id)}">Hapus</button>
+          </div>
         </div></div>`
           )
           .join("");
+  updateBulkBar();
+}
+
+function updateBulkBar() {
+  $("bulkBar").classList.toggle("hidden", S.sel.size === 0);
+  $("bulkCount").textContent = S.sel.size;
+  const vis = visibleManaged();
+  $("selectAllChk").checked = vis.length > 0 && vis.every(q => S.sel.has(q.id));
+}
+
+// Terapkan urutan baru untuk soal yang tampil; soal tersembunyi (arsip/hasil filter) tetap di slotnya
+async function applyVisibleOrder(newVisibleIds) {
+  const visIds = new Set(visibleManaged().map(q => q.id));
+  const queue = [...newVisibleIds];
+  const fullIds = S.managed.map(q => (visIds.has(q.id) ? queue.shift() : q.id));
+  const byId = new Map(S.managed.map(q => [q.id, q]));
+  const moduleId = $("manageModuleSelect").value;
+  const prev = S.managed.map(q => ({ id: q.id, order: q.order }));
+  S.managed = fullIds.map((id, i) => ({ ...byId.get(id), order: i + 1 })); // tampil langsung
+  renderManager();
+  try {
+    await DB().reorderQuestions(moduleId, fullIds, prev);
+    toast("Urutan disimpan.", "success");
+  } catch (err) {
+    toast("Gagal menyimpan urutan: " + err.message, "error");
+    await loadManager();
+  }
+}
+
+function sortedIds(mode) {
+  const list = visibleManaged().slice();
+  if (mode === "topic") list.sort((a, b) => String(a.topic || "").localeCompare(String(b.topic || ""), "id") || (a.order ?? 0) - (b.order ?? 0));
+  else if (mode === "alpha") list.sort((a, b) => qText(a).localeCompare(qText(b), "id"));
+  else if (mode === "reverse") list.reverse();
+  else if (mode === "shuffle") for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  return list.map(q => q.id);
 }
 
 function initManager() {
-  $("manageModuleSelect").addEventListener("change", () => guard(null, loadManager));
+  $("manageModuleSelect").addEventListener("change", () => { S.sel.clear(); guard(null, loadManager); });
   $("manageSearch").addEventListener("input", renderManager);
   $("showArchivedChk").addEventListener("change", renderManager);
-  $("manageList").addEventListener("click", e => {
+
+  $("manageSort").addEventListener("change", e => {
+    const mode = e.target.value;
+    e.target.value = "";
+    if (!mode) return;
+    if (!confirm("Ubah urutan soal yang tampil sekarang?")) return;
+    applyVisibleOrder(sortedIds(mode));
+  });
+
+  $("selectAllChk").addEventListener("change", e => {
+    visibleManaged().forEach(q => (e.target.checked ? S.sel.add(q.id) : S.sel.delete(q.id)));
+    renderManager();
+  });
+
+  $("manageList").addEventListener("change", e => {
+    const id = e.target.dataset.qSel;
+    if (!id) return;
+    e.target.checked ? S.sel.add(id) : S.sel.delete(id);
+    updateBulkBar();
+  });
+
+  // ----- seret & lepas -----
+  const list = $("manageList");
+  list.addEventListener("dragstart", e => {
+    const row = e.target.closest?.(".qrow");
+    if (!row) return;
+    S.drag = row.dataset.qid;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", S.drag);
+    row.classList.add("opacity-40");
+  });
+  list.addEventListener("dragend", e => {
+    e.target.closest?.(".qrow")?.classList.remove("opacity-40");
+    list.querySelectorAll(".qrow").forEach(r => r.classList.remove("ring-2", "ring-brand-500"));
+    S.drag = null;
+  });
+  list.addEventListener("dragover", e => {
+    const row = e.target.closest?.(".qrow");
+    if (!row || !S.drag) return;
+    e.preventDefault();
+    list.querySelectorAll(".qrow").forEach(r => r.classList.remove("ring-2", "ring-brand-500"));
+    row.classList.add("ring-2", "ring-brand-500");
+  });
+  list.addEventListener("drop", e => {
+    const row = e.target.closest?.(".qrow");
+    if (!row || !S.drag) return;
+    e.preventDefault();
+    const from = S.drag;
+    const to = row.dataset.qid;
+    if (from === to) return;
+    const ids = visibleManaged().map(q => q.id).filter(id => id !== from);
+    const rect = row.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    ids.splice(ids.indexOf(to) + (after ? 1 : 0), 0, from);
+    applyVisibleOrder(ids);
+  });
+
+  // ----- tombol per baris -----
+  list.addEventListener("click", e => {
     const b = e.target.closest("button");
     if (!b) return;
     const moduleId = $("manageModuleSelect").value;
     const d = b.dataset;
-    const q = S.managed.find(x => x.id === (d.qEdit || d.qArch || d.qDel));
+    const id = d.qEdit || d.qArch || d.qDel || d.qDup || d.qUp || d.qDown;
+    const q = S.managed.find(x => x.id === id);
     if (!q) return;
+    if (d.qUp || d.qDown) {
+      const ids = visibleManaged().map(x => x.id);
+      const i = ids.indexOf(id);
+      const j = d.qUp ? i - 1 : i + 1;
+      if (j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      return applyVisibleOrder(ids);
+    }
     if (d.qEdit) openEdit(q);
+    else if (d.qDup)
+      guard(b, async () => { await DB().duplicateQuestion(moduleId, q, S.user); await loadManager(); await loadModules(); toast("Soal digandakan.", "success"); });
     else if (d.qArch)
-      guard(b, async () => {
-        await DB().setQuestionArchived(moduleId, q.id, !q.archived, S.user);
-        await loadManager();
-        await loadModules();
-      });
+      guard(b, async () => { await DB().setQuestionArchived(moduleId, q.id, !q.archived, S.user); await loadManager(); await loadModules(); });
     else if (d.qDel) {
       if (!confirm("Hapus soal ini secara permanen? (Gunakan Arsipkan bila ragu)")) return;
-      guard(b, async () => {
-        await DB().deleteQuestion(moduleId, q.id);
-        await loadManager();
-        await loadModules();
-      });
+      guard(b, async () => { await DB().deleteQuestion(moduleId, q.id); await loadManager(); await loadModules(); });
     }
   });
+
+  // ----- aksi massal -----
+  $("bulkBar").addEventListener("click", e => {
+    const b = e.target.closest("[data-bulk]");
+    if (!b) return;
+    const ids = [...S.sel];
+    const moduleId = $("manageModuleSelect").value;
+    const act = b.dataset.bulk;
+    guard(b, async () => {
+      if (act === "topic") {
+        const t = prompt(`Topik baru untuk ${ids.length} soal:`, "");
+        if (!t || !t.trim()) return;
+        await DB().bulkUpdateQuestions(moduleId, ids, { topic: t.trim() }, S.user);
+      } else if (act === "move") {
+        const others = S.modules.filter(m => m.id !== moduleId);
+        if (others.length === 0) return toast("Tidak ada modul lain.", "warn");
+        const pick = prompt("Pindahkan ke modul nomor:\n" + others.map((m, i) => `${i + 1}. ${m.title}`).join("\n"), "1");
+        const target = others[Number(pick) - 1];
+        if (!target) return;
+        await DB().moveQuestions(moduleId, target.id, ids, S.user);
+      } else if (act === "archive") await DB().bulkUpdateQuestions(moduleId, ids, { archived: true }, S.user);
+      else if (act === "restore") await DB().bulkUpdateQuestions(moduleId, ids, { archived: false }, S.user);
+      else if (act === "delete") {
+        if (!confirm(`Hapus permanen ${ids.length} soal? Tidak bisa dibatalkan.`)) return;
+        await DB().bulkDeleteQuestions(moduleId, ids);
+      }
+      S.sel.clear();
+      toast("Selesai.", "success");
+      await loadManager();
+      await loadModules();
+    });
+  });
+
+  // ----- topik / submodul -----
+  $("topicManagerBtn").addEventListener("click", () => { renderTopicModal(); $("topicModal").classList.remove("hidden"); });
+  $("topicClose").addEventListener("click", () => $("topicModal").classList.add("hidden"));
+  $("topicList").addEventListener("click", e => {
+    const b = e.target.closest("[data-topic-rename]");
+    if (!b) return;
+    const from = b.dataset.topicRename;
+    const to = prompt(`Ganti nama topik "${from}" menjadi (nama yang sudah ada = digabung):`, from);
+    if (!to || !to.trim() || to.trim() === from) return;
+    guard(b, async () => {
+      const n = await DB().renameTopic($("manageModuleSelect").value, from, to.trim(), S.user);
+      toast(`${n} soal dipindah ke topik "${to.trim()}".`, "success");
+      await loadManager();
+      renderTopicModal();
+      await loadModules();
+    });
+  });
+}
+
+function topicCounts() {
+  const map = new Map();
+  S.managed.forEach(q => { const t = (q.topic || "Umum").trim(); map.set(t, (map.get(t) || 0) + 1); });
+  return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], "id"));
+}
+
+function renderTopicModal() {
+  $("topicList").innerHTML = topicCounts()
+    .map(([t, n]) => `<div class="flex items-center justify-between rounded-lg border p-2"><span><b>${esc(t)}</b> <span class="text-slate-500">· ${n} soal</span></span>
+      <button class="btn btn-g !py-1" data-topic-rename="${esc(t)}">Ganti nama / gabung</button></div>`)
+    .join("") || `<p class="text-slate-400 italic">Belum ada soal.</p>`;
+}
+
+/* ---------- Modal edit modul ---------- */
+let editingModuleId = null;
+function openModEdit(m) {
+  if (!m) return;
+  editingModuleId = m.id;
+  $("meTitle").value = m.title || "";
+  $("meDesc").value = m.description || "";
+  $("meType").value = m.type || "cbt";
+  $("meStatus").value = m.status || "active";
+  $("modEditModal").classList.remove("hidden");
+}
+
+function initModEdit() {
+  const close = () => { $("modEditModal").classList.add("hidden"); editingModuleId = null; };
+  $("modEditClose").addEventListener("click", close);
+  $("modEditCancel").addEventListener("click", close);
+  $("modEditSave").addEventListener("click", () =>
+    guard($("modEditSave"), async () => {
+      const title = $("meTitle").value.trim();
+      if (!title) throw new Error("Nama modul tidak boleh kosong.");
+      const old = modById(editingModuleId);
+      if (old && old.type !== $("meType").value && (old.questionCount || 0) > 0 &&
+          !confirm("Mengubah tipe modul yang sudah berisi soal bisa membuat soal lama tampil salah. Lanjutkan?")) return;
+      await DB().updateModule(editingModuleId, { title, description: $("meDesc").value.trim(), type: $("meType").value, status: $("meStatus").value });
+      close();
+      await loadModules();
+      toast("Modul diperbarui.", "success");
+    })
+  );
 }
 
 /* ---------- Modal edit ---------- */
@@ -500,6 +705,9 @@ function openEdit(q) {
   S.editing = q;
   const mod = modById($("manageModuleSelect").value);
   const prak = isPrak(q, mod);
+  $("edModule").innerHTML = S.modules.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
+  $("edModule").value = $("manageModuleSelect").value;
+  $("topicDatalist").innerHTML = topicCounts().map(([t]) => `<option value="${esc(t)}"></option>`).join("");
   $("edTopic").value = q.topic || "";
   $("edSource").value = q.source || "";
   $("edQuestion").value = qText(q);
@@ -511,7 +719,8 @@ function openEdit(q) {
   $("edCbtBox").classList.toggle("hidden", prak);
   $("edPrakBox").classList.toggle("hidden", !prak);
   if (prak) {
-    $("edSlots").value = JSON.stringify(q.praktikumSlots || [], null, 2);
+    $("edSlotsBox").innerHTML = "";
+    (q.praktikumSlots && q.praktikumSlots.length ? q.praktikumSlots : [{ label: "", matchMode: "strict", acceptedAnswers: [] }]).forEach(addSlotRow);
   } else {
     $("edOptions").innerHTML = ["A", "B", "C", "D", "E"]
       .map(k => `<div class="flex gap-1 items-center"><b class="w-5 text-xs">${k}</b><input class="inp !py-1" data-opt="${k}" value="${esc((q.options || {})[k] || "")}" /></div>`)
@@ -528,6 +737,20 @@ function openEdit(q) {
   $("editModal").classList.remove("hidden");
 }
 
+function addSlotRow(sl = { label: "", matchMode: "strict", acceptedAnswers: [] }) {
+  const row = document.createElement("div");
+  row.className = "slot-row rounded-xl border border-slate-200 dark:border-slate-700 p-2 grid grid-cols-12 gap-1.5";
+  row.innerHTML = `
+    <input class="inp col-span-12 sm:col-span-4" data-slot="label" placeholder="Label kolom (mis. Spesies)" value="${esc(sl.label || "")}" />
+    <input class="inp col-span-12 sm:col-span-5" data-slot="answers" placeholder="Jawaban diterima, pisahkan |" value="${esc((sl.acceptedAnswers || sl.accepted_answers || []).join(" | "))}" />
+    <select class="inp col-span-9 sm:col-span-2" data-slot="mode">
+      <option value="strict" ${sl.matchMode !== "keyword" ? "selected" : ""}>Persis</option>
+      <option value="keyword" ${sl.matchMode === "keyword" ? "selected" : ""}>Kata kunci</option>
+    </select>
+    <button type="button" class="btn btn-r col-span-3 sm:col-span-1" data-slot-del>✕</button>`;
+  $("edSlotsBox").appendChild(row);
+}
+
 function updateEdPreview() {
   const url = $("edImage").value.trim();
   const img = $("edImagePreview");
@@ -540,6 +763,8 @@ function initEditModal() {
   $("editCloseBtn").addEventListener("click", close);
   $("editCancelBtn").addEventListener("click", close);
   $("edImage").addEventListener("input", updateEdPreview);
+  $("edAddSlotBtn").addEventListener("click", () => addSlotRow());
+  $("edSlotsBox").addEventListener("click", e => e.target.closest("[data-slot-del]")?.closest(".slot-row")?.remove());
 
   $("editSaveBtn").addEventListener("click", () =>
     guard($("editSaveBtn"), async () => {
@@ -559,9 +784,14 @@ function initEditModal() {
         hint: $("edHint").value.trim()
       };
       if (prak) {
-        let slots;
-        try { slots = JSON.parse($("edSlots").value); } catch { throw new Error("JSON kolom praktikum tidak valid."); }
-        if (!Array.isArray(slots) || slots.length === 0) throw new Error("Kolom praktikum tidak boleh kosong.");
+        const slots = [...document.querySelectorAll("#edSlotsBox .slot-row")]
+          .map((r, i) => ({
+            label: r.querySelector('[data-slot="label"]').value.trim() || `Isian ${i + 1}`,
+            matchMode: r.querySelector('[data-slot="mode"]').value,
+            acceptedAnswers: r.querySelector('[data-slot="answers"]').value.split("|").map(x => x.trim()).filter(Boolean)
+          }))
+          .filter(sl => sl.acceptedAnswers.length > 0);
+        if (slots.length === 0) throw new Error("Isi minimal satu kolom dengan jawaban yang diterima.");
         upd.praktikumSlots = slots;
         upd.engineType = "praktikum";
       } else {
@@ -574,6 +804,11 @@ function initEditModal() {
       }
       if (!upd.question && !upd.imageUrl) throw new Error("Soal tidak boleh kosong.");
       await DB().updateQuestion(moduleId, q.id, upd, { user: S.user, before: q });
+      const targetModule = $("edModule").value;
+      if (targetModule && targetModule !== moduleId) {
+        await DB().moveQuestions(moduleId, targetModule, [q.id], S.user);
+        await loadModules();
+      }
       close();
       toast("Soal diperbarui.", "success");
       await loadManager();
@@ -797,12 +1032,13 @@ function boot() {
   initImport();
   initManager();
   initEditModal();
+  initModEdit();
   initProposals();
   initReports();
   initTeam();
 
   showGate("Panel Pengelola", "Memeriksa akses…");
-  sdk.onAuthStateChanged(auth, user => onUser(user).catch(err => { console.error(err); showGate("Terjadi kesalahan", err.message, { logout: true }); }));
+  sdk.onAuthStateChanged(auth, user => { window.__irisReady = true; onUser(user).catch(err => { console.error(err); showGate("Terjadi kesalahan", err.message, { logout: true }); }); });
 }
 
 boot();

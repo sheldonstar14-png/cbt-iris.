@@ -43,6 +43,13 @@ Buka `https://<situs>/setup.html`, login, tekan **Jadikan saya Owner**. Siapa pu
 
 Tambahkan anggota di **Panel → Tim & Pengaturan** (berdasarkan email Google). Pengguna biasa tidak perlu peran.
 
+## 4b. Fitur pengelolaan soal
+- **Urutan**: seret ikon ⋮⋮ atau pakai panah ↑↓; ada pengurutan otomatis (topik, abjad, balik, acak). Urutan tersimpan dan dipakai pengguna (kecuali mode acak).
+- **Aksi massal**: centang beberapa soal → ubah topik, pindah modul, arsipkan/pulihkan, hapus.
+- **Edit soal**: pindah modul, topik, sumber, catatan, gambar, pilihan & kunci, kolom praktikum (editor baris), gandakan soal.
+- **Edit modul**: nama, keterangan, tipe, status. **Kelola topik/submodul**: ganti nama atau gabung topik untuk seluruh modul.
+- **Gamifikasi**: bawaan "Bebas". Bila "Aktif", energi 0 langsung menghentikan sesi (Game Over) dan membuka halaman hasil.
+
 ## 5. Format Iris (format soal seragam)
 Unduh template di Panel (tombol *Template Format Iris*) atau salin *Prompt AI* untuk meminta AI memformat materi. Aturan:
 - Pisahkan soal dengan `---`. Satu label per baris: `Label: isi`.

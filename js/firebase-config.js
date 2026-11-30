@@ -197,6 +197,90 @@ export const IrisDB = {
     return { module: modSnap.exists() ? toData(modSnap) : { id: moduleId }, questions };
   },
 
+  /* ===================== PENGELOLAAN MASSAL ===================== */
+  // Simpan urutan baru (array id soal berurutan). Hanya menulis dokumen yang nomornya berubah.
+  async reorderQuestions(moduleId, orderedIds, currentList) {
+    const before = new Map((currentList || []).map(q => [q.id, q.order]));
+    const changed = orderedIds.map((id, i) => ({ id, order: i + 1 })).filter(x => before.get(x.id) !== x.order);
+    for (let i = 0; i < changed.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      changed.slice(i, i + CHUNK).forEach(x => batch.update(doc(db, "questions", x.id), { order: x.order }));
+      await batch.commit();
+    }
+    if (changed.length) await setDoc(doc(db, "modules", moduleId), { version: increment(1), updated_at: serverTimestamp() }, { merge: true });
+    return changed.length;
+  },
+
+  // Ubah beberapa field sekaligus pada banyak soal (mis. topik, arsip)
+  async bulkUpdateQuestions(moduleId, ids, patch, user) {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      ids.slice(i, i + CHUNK).forEach(id =>
+        batch.update(doc(db, "questions", id), { ...plain(patch), updatedBy: lc(user?.email), updatedAtMs: Date.now(), updated_at: serverTimestamp() })
+      );
+      await batch.commit();
+    }
+    await this.recountModule(moduleId);
+  },
+
+  async bulkDeleteQuestions(moduleId, ids) {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      ids.slice(i, i + CHUNK).forEach(id => batch.delete(doc(db, "questions", id)));
+      await batch.commit();
+    }
+    await this.recountModule(moduleId);
+  },
+
+  // Pindahkan soal ke modul lain (ditaruh di akhir urutan modul tujuan)
+  async moveQuestions(fromModuleId, toModuleId, ids, user) {
+    if (!toModuleId || fromModuleId === toModuleId) return 0;
+    const target = await this.fetchQuestionsByModule(toModuleId);
+    let order = target.reduce((mx, q) => Math.max(mx, Number(q.order) || 0), 0);
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      ids.slice(i, i + CHUNK).forEach(id =>
+        batch.update(doc(db, "questions", id), {
+          moduleId: toModuleId,
+          module_id: toModuleId,
+          order: ++order,
+          updatedBy: lc(user?.email),
+          updatedAtMs: Date.now(),
+          updated_at: serverTimestamp()
+        })
+      );
+      await batch.commit();
+    }
+    await this.recountModule(fromModuleId);
+    await this.recountModule(toModuleId);
+    return ids.length;
+  },
+
+  // Ganti nama / gabungkan topik (submodul) untuk seluruh soal di satu modul
+  async renameTopic(moduleId, fromTopic, toTopic, user) {
+    const qs = (await this.fetchQuestionsByModule(moduleId)).filter(q => (q.topic || "Umum").trim() === fromTopic);
+    await this.bulkUpdateQuestions(moduleId, qs.map(q => q.id), { topic: toTopic }, user);
+    return qs.length;
+  },
+
+  // Gandakan satu soal (salinan ditaruh tepat setelah aslinya)
+  async duplicateQuestion(moduleId, q, user) {
+    const { id, updated_at, created_at, ...rest } = q;
+    const ref = doc(collection(db, "questions"));
+    await setDoc(ref, {
+      ...plain(rest),
+      moduleId,
+      module_id: moduleId,
+      archived: false,
+      order: (Number(q.order) || 0) + 0.5,
+      createdAtMs: Date.now(),
+      createdBy: lc(user?.email),
+      updated_at: serverTimestamp()
+    });
+    await this.recountModule(moduleId);
+    return ref.id;
+  },
+
   /* ===================== USULAN KONTRIBUTOR ===================== */
   async submitProposals(moduleId, moduleTitle, questions, user) {
     for (let i = 0; i < questions.length; i += CHUNK) {

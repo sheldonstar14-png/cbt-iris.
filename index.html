@@ -182,13 +182,13 @@
                 <div>
                   <label class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Gamifikasi Energi</label>
                   <div class="mt-1.5 grid grid-cols-2 gap-1.5">
-                    <button type="button" data-gamif="on"
-                            class="gamifBtn opt-btn rounded-xl border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 py-2 px-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1">
-                      <i class="fa-solid fa-heart-pulse"></i> Aktif
-                    </button>
                     <button type="button" data-gamif="off"
-                            class="gamifBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1">
+                            class="gamifBtn opt-btn rounded-xl border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 py-2 px-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1">
                       <i class="fa-solid fa-infinity"></i> Bebas
+                    </button>
+                    <button type="button" data-gamif="on"
+                            class="gamifBtn opt-btn rounded-xl border-2 border-slate-200 dark:border-slate-700 py-2 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1">
+                      <i class="fa-solid fa-heart-pulse"></i> Aktif (energi, game over jika habis)
                     </button>
                   </div>
                 </div>
@@ -391,8 +391,9 @@
     <section id="pageResult" class="hidden animate-fadeIn space-y-6">
       <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
         <div class="px-6 py-7 text-center text-white bg-gradient-to-br from-brand-600 to-medi-600">
-          <p class="text-xs uppercase tracking-widest opacity-90 font-semibold">Evaluasi Selesai</p>
-          <h2 class="font-display text-2xl sm:text-3xl font-extrabold mt-1">Hasil Latihan CBT Iris</h2>
+          <p id="resultKicker" class="text-xs uppercase tracking-widest opacity-90 font-semibold">Evaluasi Selesai</p>
+          <h2 class="font-display text-2xl sm:text-3xl font-extrabold mt-1">Hasil Latihan <span class="siteNameInline">CBT Iris</span></h2>
+          <p id="gameOverBanner" class="hidden mt-3 inline-block px-4 py-1.5 rounded-full bg-rose-600 text-white text-xs font-bold shadow"><i class="fa-solid fa-skull-crossbones"></i> GAME OVER — energi habis</p>
         </div>
 
         <div class="p-5 sm:p-8 grid lg:grid-cols-3 gap-6">
