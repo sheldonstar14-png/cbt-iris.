@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Panel Pengelola — CBT Iris</title>
   <meta name="robots" content="noindex" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -46,7 +49,7 @@
   <!-- ============ GERBANG LOGIN / AKSES ============ -->
   <div id="gate" class="min-h-screen flex items-center justify-center p-6">
     <div class="card max-w-sm w-full text-center space-y-3">
-      <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-brand-600 to-teal-500 flex items-center justify-center text-white text-2xl"><i class="fa-solid fa-toolbox"></i></div>
+      <img src="assets/logo.png" alt="Logo IRIS" class="w-16 h-16 mx-auto rounded-full shadow object-cover" />
       <h1 class="font-display font-bold text-lg" id="gateTitle">Panel Pengelola</h1>
       <p class="text-xs text-slate-500" id="gateMsg">Memeriksa akses…</p>
       <button id="gateLoginBtn" class="btn btn-p w-full hidden"><i class="fa-brands fa-google"></i> Masuk dengan Google</button>
@@ -59,9 +62,12 @@
   <div id="panel" class="hidden">
     <header class="sticky top-0 z-40 glass border-b border-slate-200 dark:border-slate-800 shadow-sm">
       <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <h1 class="font-display font-bold text-sm sm:text-base" id="panelSiteName">Panel Pengelola</h1>
-          <p class="text-[11px] text-slate-500"><span id="panelWho"></span> · <span id="panelRole" class="font-bold"></span></p>
+        <div class="flex items-center gap-2.5">
+          <img src="assets/logo.png" alt="Logo IRIS" class="w-9 h-9 rounded-full object-cover shrink-0" />
+          <div>
+            <h1 class="font-display font-bold text-sm sm:text-base" id="panelSiteName">Panel Pengelola</h1>
+            <p class="text-[11px] text-slate-500"><span id="panelWho"></span> · <span id="panelRole" class="font-bold"></span></p>
+          </div>
         </div>
         <nav class="flex gap-1 flex-wrap" id="tabNav">
           <button class="tab-btn btn btn-g" data-tab="soal"><i class="fa-solid fa-file-import"></i> Soal</button>
@@ -292,7 +298,7 @@
       <label class="text-[11px] font-semibold block">Tipe soal
         <select id="meType" class="inp mt-1"><option value="cbt">CBT</option><option value="praktikum">Praktikum</option></select></label>
       <label class="text-[11px] font-semibold block">Status
-        <select id="meStatus" class="inp mt-1"><option value="active">Aktif</option><option value="draft">Draf</option><option value="archived">Diarsipkan</option></select></label>
+        <select id="meStatus" class="inp mt-1"><option value="active">Aktif</option><option value="upcoming">Akan Datang (hanya admin yang bisa mengerjakan)</option><option value="draft">Draf</option><option value="archived">Diarsipkan</option></select></label>
       <div class="flex justify-end gap-2"><button id="modEditCancel" class="btn btn-g">Batal</button><button id="modEditSave" class="btn btn-ok">Simpan</button></div>
     </div>
   </div>

@@ -13,7 +13,8 @@ import {
   renderCBTEngine,
   buildStructuredExplanationHTML,
   bindImageFallbacks,
-  getNote
+  getNote,
+  getOptions
 } from "./engine-cbt.js";
 import { SITE_CONFIG } from "./site-config.js";
 import { cacheGet, cacheSet, isCacheFresh } from "./cache.js";
@@ -54,6 +55,10 @@ let selectToken = 0;
 let modulesPromise = null;
 
 // Tautan panel muncul untuk semua anggota tim (owner/admin/kontributor); izin sebenarnya dijaga firestore.rules
+// Modul berstatus "upcoming" (Akan Datang): tampil untuk semua, tetapi hanya owner/admin yang boleh mengerjakan
+const canTryUpcoming = () => Boolean(STATE.user && STATE.authMode === "google" && (STATE.role === "owner" || STATE.role === "admin"));
+const isModuleLocked = m => Boolean(m && m.status === "upcoming" && !canTryUpcoming());
+
 function isCurrentUserAdmin() {
   return Boolean(STATE.user && STATE.authMode === "google" && STATE.role);
 }
@@ -270,7 +275,7 @@ async function loadModulesFromFirestore() {
 
   try {
     const [mods, pub] = await Promise.all([window.IrisDB.fetchModules(), window.IrisDB.getPublicSettings()]);
-    STATE.modules = mods.filter(m => (m.status || "active") === "active"); // arsip & draf disembunyikan
+    STATE.modules = mods.filter(m => ["active", "upcoming"].includes(m.status || "active")); // arsip & draf disembunyikan
     STATE.publicSettings = pub || {};
     applyPublicSettings();
     renderModulesGrid();
@@ -327,9 +332,21 @@ function renderModulesGrid() {
       const badgeColor = isPrak
         ? "bg-medi-100 dark:bg-medi-900/40 text-medi-700 dark:text-medi-300"
         : "bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300";
-      const borderCls = active
-        ? "border-brand-500 bg-brand-50/70 dark:bg-brand-900/20 ring-2 ring-brand-500/30"
-        : "border-slate-200 dark:border-slate-700 hover:border-brand-400 bg-white dark:bg-slate-800/40";
+      const upcoming = m.status === "upcoming";
+      const locked = isModuleLocked(m);
+      const borderCls = locked
+        ? "border-dashed border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-900/10 opacity-80 cursor-not-allowed"
+        : active
+          ? "border-brand-500 bg-brand-50/70 dark:bg-brand-900/20 ring-2 ring-brand-500/30"
+          : "border-slate-200 dark:border-slate-700 hover:border-brand-400 bg-white dark:bg-slate-800/40";
+      const upcomingBadge = upcoming
+        ? `<span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"><i class="fa-solid fa-hourglass-half mr-1"></i>Akan Datang</span>`
+        : "";
+      const footRight = locked
+        ? `<span class="text-amber-600 dark:text-amber-400"><i class="fa-solid fa-lock mr-1"></i>Segera hadir</span>`
+        : upcoming
+          ? `<span class="text-amber-600 dark:text-amber-400">${active ? "Terpilih ✓" : "Uji coba admin →"}</span>`
+          : `<span class="text-brand-600 dark:text-brand-400">${active ? "Terpilih ✓" : "Pilih →"}</span>`;
 
       return `
         <button type="button" data-mod-id="${escapeHTML(m.id)}"
@@ -338,13 +355,16 @@ function renderModulesGrid() {
             <div class="w-9 h-9 rounded-lg ${badgeColor} flex items-center justify-center shrink-0">
               <i class="fa-solid ${isPrak ? "fa-microscope" : "fa-stethoscope"}"></i>
             </div>
-            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeColor}">${isPrak ? "Praktikum" : "CBT"}</span>
+            <div class="flex flex-col items-end gap-1">
+              <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeColor}">${isPrak ? "Praktikum" : "CBT"}</span>
+              ${upcomingBadge}
+            </div>
           </div>
           <h4 class="font-display font-bold text-sm text-slate-800 dark:text-slate-100 mt-3 line-clamp-1">${escapeHTML(m.title)}</h4>
           <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">${escapeHTML(m.description || "Bank soal terintegrasi")}</p>
           <div class="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             <span><i class="fa-solid fa-list-check mr-1 text-brand-500"></i> ${m.questionCount || 0} Soal</span>
-            <span class="text-brand-600 dark:text-brand-400">${active ? "Terpilih ✓" : "Pilih →"}</span>
+            ${footRight}
           </div>
         </button>`;
     })
@@ -354,8 +374,14 @@ function renderModulesGrid() {
     btn.addEventListener("click", () => selectModule(btn.dataset.modId));
   });
 
-  if (!STATE.selectedModuleId && STATE.modules.length > 0) {
-    selectModule(STATE.modules[0].id);
+  // modul terpilih yang terkunci (mis. setelah logout) dilepas
+  if (STATE.selectedModuleId && isModuleLocked(STATE.modules.find(m => m.id === STATE.selectedModuleId))) {
+    STATE.selectedModuleId = null;
+    STATE.selectedModule = null;
+  }
+  const firstOpen = STATE.modules.find(m => !isModuleLocked(m));
+  if (!STATE.selectedModuleId && firstOpen) {
+    selectModule(firstOpen.id);
   }
 }
 
@@ -370,6 +396,11 @@ async function loadQuestionsCached(mod) {
 }
 
 async function selectModule(moduleId) {
+  const target = STATE.modules.find(m => m.id === moduleId);
+  if (isModuleLocked(target)) {
+    showToast("Modul ini masih dalam pengembangan dan akan segera hadir.", "info");
+    return;
+  }
   const token = ++selectToken;
   STATE.selectedModuleId = moduleId;
   STATE.selectedModule = STATE.modules.find(m => m.id === moduleId) || null;
@@ -494,6 +525,7 @@ function initCoverControls() {
   });
 
   $("startBtn")?.addEventListener("click", () => {
+    if (isModuleLocked(STATE.selectedModule)) return showToast("Modul ini belum dibuka.", "warn");
     const filtered = filteredQuestions();
     if (filtered.length === 0) {
       showToast("Pilih minimal 1 topik yang memiliki soal!", "warn");
@@ -1238,12 +1270,107 @@ function initResultControls() {
     showToast("Daftar soal salah berhasil diunduh (.txt).", "success");
   });
 
-  $("downloadPdfBtn")?.addEventListener("click", () => window.print());
+  $("downloadPdfBtn")?.addEventListener("click", () => printResultReport());
 
   $("backToCoverBtn")?.addEventListener("click", async () => {
     switchPage("pageCover");
     await renderSavedSessionsList();
   });
+}
+
+/* Cetak / simpan PDF: dokumen khusus dibuat di iframe tersembunyi (tanpa Tailwind/animasi),
+   jadi tidak membebani halaman utama dan tidak "stuck loading". */
+async function printResultReport() {
+  const btn = $("downloadPdfBtn");
+  const qs = STATE.quizQuestions || [];
+  if (!qs.length) return showToast("Belum ada hasil untuk dicetak.", "error");
+  const origHTML = btn ? btn.innerHTML : "";
+  if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyiapkan…`; }
+  const restore = () => { if (btn) { btn.disabled = false; btn.innerHTML = origHTML; } };
+
+  try {
+    const e = escapeHTML;
+    const title = STATE.selectedModule?.title || "CBT Iris";
+    let correct = 0, wrong = 0, skip = 0, sum = 0;
+    qs.forEach(q => {
+      const a = STATE.answers[q.id];
+      if (!a || !a.submitted) skip++;
+      else { sum += a.score || 0; if (a.status === "correct") correct++; else wrong++; }
+    });
+    const pct = Math.round((sum / qs.length) * 100);
+    const logo = new URL("assets/logo.png", location.href).href;
+
+    const items = qs.map((q, i) => {
+      const a = STATE.answers[q.id] || {};
+      const prak = isPrakQ(q);
+      const st = !a.submitted ? "Tidak dijawab" : a.status === "correct" ? "Benar" : a.status === "partial" ? "Sebagian" : "Salah";
+      const cls = !a.submitted ? "sk" : a.status === "correct" ? "ok" : "no";
+      const img = getImageUrl(q);
+      let body = "";
+      if (prak) {
+        const res = Array.isArray(a.slotResults) ? a.slotResults : [];
+        body = `<table>` + getPraktikumSlots(q).map((s, k) => {
+          const r = res[k];
+          return `<tr><td class="lbl">${e(s.label)}</td><td>${r ? "Jawabanmu: " + e(r.userValue || "(kosong)") + " " + (r.isCorrect ? "✓" : "✗") : ""}</td><td><b>Kunci: ${e(s.acceptedAnswers.join(" / "))}</b></td></tr>`;
+        }).join("") + `</table>`;
+      } else {
+        const keys = getAnswerKeys(q);
+        const picked = Array.isArray(a.selected) ? a.selected : a.selected ? [a.selected] : [];
+        const opts = getOptions(q);
+        body = Object.keys(opts).map(L => {
+          const isK = keys.includes(L), isP = picked.includes(L);
+          return `<div class="opt ${isK ? "key" : isP ? "pick" : ""}"><b>${L}.</b> ${e(opts[L])}${isK ? " <i>(kunci)</i>" : ""}${isP && !isK ? " <i>(jawabanmu)</i>" : ""}</div>`;
+        }).join("");
+      }
+      const extra = [q.explanation && `<div class="box"><b>Pembahasan</b><br>${e(q.explanation).replace(/\n/g, "<br>")}</div>`,
+        q.mnemonic && `<div class="box"><b>Mnemonic</b><br>${e(q.mnemonic).replace(/\n/g, "<br>")}</div>`,
+        getNote(q) && `<div class="box"><b>Catatan</b><br>${e(getNote(q)).replace(/\n/g, "<br>")}</div>`].filter(Boolean).join("");
+      return `<section class="q"><div class="qh"><b>Soal ${i + 1}</b> · ${e(q.topic || "Umum")} <span class="st ${cls}">${st}</span></div>
+        <p class="qt">${e(getQuestionText(q)).replace(/\n/g, "<br>")}</p>
+        ${img ? `<img src="${e(img)}" alt="">` : ""}${body}${extra}</section>`;
+    }).join("");
+
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Hasil — ${e(title)}</title><style>
+      @page{size:A4;margin:14mm}
+      *{box-sizing:border-box}body{font:12px/1.5 Arial,Helvetica,sans-serif;color:#111;margin:0}
+      .hd{display:flex;align-items:center;gap:12px;border-bottom:2px solid #0f766e;padding-bottom:8px;margin-bottom:10px}
+      .hd img{width:46px;height:46px;border-radius:50%}.hd h1{font-size:17px;margin:0}.hd p{margin:0;color:#555}
+      .sum{display:flex;gap:8px;margin:8px 0 12px}.sum div{flex:1;border:1px solid #ccc;border-radius:6px;padding:6px;text-align:center}
+      .sum b{display:block;font-size:16px}
+      .q{border:1px solid #ccc;border-radius:6px;padding:8px 10px;margin:0 0 9px;break-inside:avoid-page}
+      .qh{color:#0f766e;margin-bottom:3px}.st{float:right;font-weight:700}.ok{color:#047857}.no{color:#be123c}.sk{color:#64748b}
+      .qt{margin:2px 0 5px;font-weight:600}.q img{max-height:160px;max-width:100%;display:block;margin:4px 0;border:1px solid #ddd}
+      .opt{padding:2px 6px;margin:1px 0;border-radius:4px}.key{background:#d1fae5}.pick{background:#ffe4e6}
+      .box{background:#f1f5f9;border-radius:5px;padding:5px 8px;margin-top:5px}
+      table{width:100%;border-collapse:collapse}td{padding:2px 4px;border-bottom:1px solid #eee;vertical-align:top}.lbl{width:20%;font-weight:700}
+    </style></head><body>
+      <div class="hd"><img src="${e(logo)}" alt=""><div><h1>${e(title)}</h1><p>Laporan hasil latihan · ${new Date().toLocaleString("id-ID")}</p></div></div>
+      <div class="sum"><div><b>${pct}%</b>Skor</div><div><b>${correct}</b>Benar</div><div><b>${wrong}</b>Salah</div><div><b>${skip}</b>Kosong</div><div><b>${qs.length}</b>Total</div></div>
+      ${items}</body></html>`;
+
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument;
+    doc.open(); doc.write(html); doc.close();
+
+    // tunggu gambar (maks 6 detik), lalu cetak
+    const imgs = Array.from(doc.images);
+    await Promise.race([
+      Promise.all(imgs.map(im => (im.complete ? 1 : new Promise(r => { im.onload = im.onerror = r; })))),
+      new Promise(r => setTimeout(r, 6000))
+    ]);
+    const cleanup = () => setTimeout(() => frame.remove(), 1000);
+    frame.contentWindow.addEventListener("afterprint", cleanup);
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+    setTimeout(() => { if (frame.isConnected) frame.remove(); }, 120000);
+  } catch (err) {
+    console.error("Cetak gagal:", err);
+    showToast("Gagal menyiapkan cetakan: " + (err.message || err), "error");
+  } finally {
+    restore();
+  }
 }
 
 /* =========================================================

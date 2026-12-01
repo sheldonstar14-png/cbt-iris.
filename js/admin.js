@@ -128,11 +128,11 @@ function openTab(name) {
 /* =========================================================
    MODUL
    ========================================================= */
-const STATUS_LABEL = { active: "Aktif", archived: "Diarsipkan", draft: "Draf" };
+const STATUS_LABEL = { active: "Aktif", upcoming: "Akan Datang", draft: "Draf", archived: "Diarsipkan" };
 
 async function loadModules() {
   S.modules = await DB().fetchModules();
-  const usable = isAdmin() ? S.modules : S.modules.filter(m => (m.status || "active") === "active");
+  const usable = isAdmin() ? S.modules : S.modules.filter(m => ["active", "upcoming"].includes(m.status || "active"));
   const opts = usable.map(m => `<option value="${esc(m.id)}">${esc(m.title)} (${m.type === "praktikum" ? "Praktikum" : "CBT"}${m.status && m.status !== "active" ? ", " + STATUS_LABEL[m.status] : ""})</option>`).join("");
   const empty = `<option value="">— belum ada modul —</option>`;
   const keepT = $("targetModuleSelect").value;
