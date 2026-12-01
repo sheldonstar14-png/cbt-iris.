@@ -509,7 +509,12 @@ async function applyVisibleOrder(newVisibleIds) {
 
 function sortedIds(mode) {
   const list = visibleManaged().slice();
-  if (mode === "topic") list.sort((a, b) => String(a.topic || "").localeCompare(String(b.topic || ""), "id") || (a.order ?? 0) - (b.order ?? 0));
+  if (mode === "topic") {
+    // ikut urutan topik yang diatur di "Topik / Submodul"; topik yang belum diatur menyusul sesuai abjad
+    const to = modById($("manageModuleSelect").value)?.topicOrder || [];
+    const rk = q => { const i = to.indexOf((q.topic || "Umum").trim()); return i < 0 ? 9999 : i; };
+    list.sort((a, b) => rk(a) - rk(b) || String(a.topic || "").localeCompare(String(b.topic || ""), "id") || (a.order ?? 0) - (b.order ?? 0));
+  }
   else if (mode === "alpha") list.sort((a, b) => qText(a).localeCompare(qText(b), "id"));
   else if (mode === "reverse") list.reverse();
   else if (mode === "shuffle") for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
@@ -640,7 +645,68 @@ function initManager() {
   // ----- topik / submodul -----
   $("topicManagerBtn").addEventListener("click", () => { renderTopicModal(); $("topicModal").classList.remove("hidden"); });
   $("topicClose").addEventListener("click", () => $("topicModal").classList.add("hidden"));
+  // seret & lepas: pindahkan 1 topik (beserta semua soalnya) ke posisi baru
+  let dragTopic = null;
+  const clearDrop = () => $("topicList").querySelectorAll(".topicRow").forEach(r => r.classList.remove("ring-2", "ring-brand-500"));
+  $("topicList").addEventListener("dragstart", e => {
+    const r = e.target.closest?.("[data-topic-row]");
+    if (!r) return;
+    dragTopic = r.dataset.topicRow;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragTopic);
+    r.classList.add("opacity-50");
+  });
+  $("topicList").addEventListener("dragend", e => { e.target.closest?.("[data-topic-row]")?.classList.remove("opacity-50"); clearDrop(); dragTopic = null; });
+  $("topicList").addEventListener("dragover", e => {
+    const r = e.target.closest("[data-topic-row]");
+    if (!r || dragTopic === null) return;
+    e.preventDefault();
+    clearDrop();
+    r.classList.add("ring-2", "ring-brand-500");
+  });
+  $("topicList").addEventListener("drop", e => {
+    const r = e.target.closest("[data-topic-row]");
+    if (!r || dragTopic === null) return;
+    e.preventDefault();
+    const target = r.dataset.topicRow;
+    const from = dragTopic;
+    clearDrop();
+    dragTopic = null;
+    if (from === target) return;
+    const names = topicCounts().map(([t]) => t);
+    const i = names.indexOf(from), j = names.indexOf(target);
+    if (i < 0 || j < 0) return;
+    names.splice(i, 1);
+    names.splice(j, 0, from); // taruh di posisi baris tujuan (geser ke bawah → jatuh setelahnya, ke atas → sebelumnya)
+    guard(null, async () => {
+      const moduleId = $("manageModuleSelect").value;
+      await DB().setTopicOrder(moduleId, names);
+      const m = modById(moduleId);
+      if (m) m.topicOrder = names;
+      renderTopicModal();
+      toast(`Topik "${from}" dipindah.`, "success");
+    });
+  });
+
   $("topicList").addEventListener("click", e => {
+    const mv = e.target.closest("[data-topic-up],[data-topic-down]");
+    if (mv) {
+      const names = topicCounts().map(([t]) => t);
+      const t = mv.dataset.topicUp ?? mv.dataset.topicDown;
+      const i = names.indexOf(t);
+      const j = mv.dataset.topicUp !== undefined ? i - 1 : i + 1;
+      if (i < 0 || j < 0 || j >= names.length) return;
+      [names[i], names[j]] = [names[j], names[i]];
+      guard(mv, async () => {
+        const moduleId = $("manageModuleSelect").value;
+        await DB().setTopicOrder(moduleId, names);
+        const m = modById(moduleId);
+        if (m) m.topicOrder = names;
+        renderTopicModal();
+        toast("Urutan topik disimpan.", "success");
+      });
+      return;
+    }
     const b = e.target.closest("[data-topic-rename]");
     if (!b) return;
     const from = b.dataset.topicRename;
@@ -659,13 +725,21 @@ function initManager() {
 function topicCounts() {
   const map = new Map();
   S.managed.forEach(q => { const t = (q.topic || "Umum").trim(); map.set(t, (map.get(t) || 0) + 1); });
-  return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], "id"));
+  const saved = modById($("manageModuleSelect")?.value)?.topicOrder;
+  const order = Array.isArray(saved) ? saved : [];
+  const rank = t => { const i = order.indexOf(t); return i < 0 ? 9999 : i; };
+  return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "id"));
 }
 
 function renderTopicModal() {
-  $("topicList").innerHTML = topicCounts()
-    .map(([t, n]) => `<div class="flex items-center justify-between rounded-lg border p-2"><span><b>${esc(t)}</b> <span class="text-slate-500">· ${n} soal</span></span>
-      <button class="btn btn-g !py-1" data-topic-rename="${esc(t)}">Ganti nama / gabung</button></div>`)
+  const all = topicCounts();
+  $("topicList").innerHTML = all
+    .map(([t, n], i) => `<div class="topicRow flex items-center justify-between gap-2 rounded-lg border p-2 bg-white dark:bg-slate-900" draggable="true" data-topic-row="${esc(t)}"><span class="flex items-center gap-2 min-w-0"><span class="text-slate-400 cursor-grab select-none" title="Tarik untuk memindah">⋮⋮</span><span class="truncate"><b>${esc(t)}</b> <span class="text-slate-500">· ${n} soal</span></span></span>
+      <span class="flex gap-1 shrink-0">
+        <button class="btn btn-g !py-1 !px-2" title="Naikkan" data-topic-up="${esc(t)}" ${i === 0 ? "disabled" : ""}>↑</button>
+        <button class="btn btn-g !py-1 !px-2" title="Turunkan" data-topic-down="${esc(t)}" ${i === all.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="btn btn-g !py-1" data-topic-rename="${esc(t)}">Ganti nama / gabung</button>
+      </span></div>`)
     .join("") || `<p class="text-slate-400 italic">Belum ada soal.</p>`;
 }
 
