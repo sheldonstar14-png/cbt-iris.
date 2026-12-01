@@ -117,7 +117,7 @@ function closeModal(id) {
   m.classList.add("hidden");
   m.classList.remove("flex");
 }
-const MODAL_IDS = ["reportModal", "cheatModal", "zoomModal", "confirmModal"];
+const MODAL_IDS = ["reportModal", "zoomModal", "confirmModal"];
 const isAnyModalOpen = () => MODAL_IDS.some(id => !$(id)?.classList.contains("hidden"));
 
 function showConfirm(title, msg, onYes) {
@@ -1097,7 +1097,6 @@ function initQuizControls() {
   document.addEventListener("keydown", e => {
     if (e.key === "Escape") {
       if (!$("zoomModal").classList.contains("hidden")) closeZoom();
-      else if (!$("cheatModal").classList.contains("hidden")) closeModal("cheatModal");
       else if (!$("reportModal").classList.contains("hidden")) closeModal("reportModal");
       return;
     }
@@ -1385,7 +1384,7 @@ async function printResultReport() {
 }
 
 /* =========================================================
-   MODAL LAPORAN & CHEAT SHEET
+   MODAL LAPORAN
    ========================================================= */
 function openReportModal(preset) {
   const q = currentQ();
@@ -1432,32 +1431,6 @@ function initModals() {
       btn.disabled = false;
     }
   });
-
-  $("cheatSheetBtn")?.addEventListener("click", () => {
-    const content = $("cheatContent");
-    const items = STATE.allQuestions.filter(q => !q.archived && (q.mnemonic || getNote(q)));
-    $("cheatTitle").innerHTML = `<i class="fa-solid fa-bolt"></i> Cheat Sheet (${escapeHTML(STATE.selectedModule?.title || "Modul")})`;
-
-    if (items.length === 0) {
-      content.innerHTML = `<p class="text-xs text-slate-500 text-center py-8">Belum ada mnemonic atau catatan pada modul ini.</p>`;
-    } else {
-      content.innerHTML = items
-        .map((q, i) => {
-          const bw = getNote(q);
-          return `
-            <div class="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-1.5">
-              <p class="text-[11px] font-bold text-brand-600 dark:text-brand-400">#${i + 1} • ${escapeHTML(q.topic || "Umum")}</p>
-              <p class="text-xs font-semibold">${escapeHTML(getQuestionText(q))}</p>
-              ${q.mnemonic ? `<p class="text-xs text-amber-700 dark:text-amber-300"><b>Mnemonic:</b> ${escapeHTML(q.mnemonic)}</p>` : ""}
-              ${bw ? `<p class="text-xs text-brand-700 dark:text-brand-300 whitespace-pre-line"><b>Catatan:</b> ${escapeHTML(bw)}</p>` : ""}
-            </div>`;
-        })
-        .join("");
-    }
-    openModal("cheatModal");
-  });
-
-  $("closeCheatBtn")?.addEventListener("click", () => closeModal("cheatModal"));
 }
 
 /* =========================================================
