@@ -93,6 +93,11 @@ export const IrisDB = {
     await setDoc(doc(db, "modules", id), { ...plain(patch), version: increment(1), updated_at: serverTimestamp() }, { merge: true });
   },
 
+  /** Urutan tampil topik di halaman mahasiswa (tidak mengubah soal, tidak menaikkan versi/cache). */
+  async setTopicOrder(id, topicOrder) {
+    await setDoc(doc(db, "modules", id), { topicOrder: plain(topicOrder) }, { merge: true });
+  },
+
   async deleteModule(id) {
     const qs = await this.fetchQuestionsByModule(id);
     for (let i = 0; i < qs.length; i += CHUNK) {
