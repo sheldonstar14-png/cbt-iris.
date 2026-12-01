@@ -427,7 +427,10 @@ async function selectModule(moduleId) {
     if (topicMap.size === 0) {
       box.innerHTML = `<p class="text-xs text-slate-400 italic py-2">Belum ada soal di modul ini.</p>`;
     } else {
+      const tOrder = Array.isArray(STATE.selectedModule?.topicOrder) ? STATE.selectedModule.topicOrder : [];
+      const rank = t => { const i = tOrder.indexOf(t); return i < 0 ? 9999 : i; };
       box.innerHTML = Array.from(topicMap.entries())
+        .sort((a, b) => rank(a[0]) - rank(b[0])) // topik tanpa pengaturan tetap di belakang, urutan semula
         .map(
           ([topic, count]) => `
         <label class="flex items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-brand-400 transition">
@@ -712,9 +715,17 @@ async function resumeSavedSession(sess) {
 /* =========================================================
    QUIZ RUNNER
    ========================================================= */
+// Mode berurutan: soal dikelompokkan mengikuti urutan topik yang diatur admin (urutan di dalam topik tetap)
+function sortByTopicOrder(questions) {
+  const tOrder = Array.isArray(STATE.selectedModule?.topicOrder) ? STATE.selectedModule.topicOrder : [];
+  if (!tOrder.length) return [...questions];
+  const rank = q => { const i = tOrder.indexOf((q.topic || "Umum").trim()); return i < 0 ? 9999 : i; };
+  return questions.map((q, i) => ({ q, i })).sort((a, b) => rank(a.q) - rank(b.q) || a.i - b.i).map(x => x.q);
+}
+
 function startNewSession(questions) {
   STATE.activeSessionId = `sess_${STATE.selectedModuleId}_${Date.now()}`;
-  STATE.quizQuestions = STATE.order === "shuffle" ? shuffleArray(questions) : [...questions];
+  STATE.quizQuestions = STATE.order === "shuffle" ? shuffleArray(questions) : sortByTopicOrder(questions);
   STATE.idx = 0;
   STATE.answers = {};
   STATE.bookmarks = new Set();
