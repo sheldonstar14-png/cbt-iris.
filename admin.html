@@ -162,7 +162,7 @@
               <div class="flex flex-wrap gap-2 items-center text-[11px]">
                 <select id="manageSort" class="inp !w-auto">
                   <option value="">Urutkan otomatis…</option>
-                  <option value="topic">Berdasarkan topik</option>
+                  <option value="topic">Berdasarkan topik (sesuai urutan topik)</option>
                   <option value="alpha">Abjad soal</option>
                   <option value="reverse">Balik urutan</option>
                   <option value="shuffle">Acak</option>
@@ -200,6 +200,10 @@
           <div class="flex items-center justify-between mb-2">
             <h2 class="font-display font-bold text-sm">Laporan Soal (digabung per soal)</h2>
             <button id="reloadReportsBtn" class="btn btn-g"><i class="fa-solid fa-rotate"></i> Muat ulang</button>
+          </div>
+          <div class="flex gap-1 mb-3">
+            <button id="repViewOpen" class="btn btn-p">Terbuka <span id="repCountOpen" class="ml-1 opacity-80">0</span></button>
+            <button id="repViewDone" class="btn btn-g">Selesai <span id="repCountDone" class="ml-1 opacity-80">0</span></button>
           </div>
           <div id="reportList" class="space-y-2 text-xs"></div>
         </div>
@@ -298,6 +302,13 @@
       <label class="text-[11px] font-semibold block">Status
         <select id="meStatus" class="inp mt-1"><option value="active">Aktif</option><option value="upcoming">Akan Datang (hanya admin yang bisa mengerjakan)</option><option value="draft">Draf</option><option value="archived">Diarsipkan</option></select></label>
       <div class="flex justify-end gap-2"><button id="modEditCancel" class="btn btn-g">Batal</button><button id="modEditSave" class="btn btn-ok">Simpan</button></div>
+      <div class="border-t pt-3 space-y-2">
+        <h4 class="font-display font-bold text-xs">Gabungkan ke modul lain</h4>
+        <p class="text-[11px] text-slate-500">Seluruh soal modul ini (termasuk yang diarsipkan) dipindah ke akhir modul tujuan, topiknya ikut digabung. Cocok untuk soal baru yang disiapkan di modul Draf lalu digabung setelah gambarnya lengkap.</p>
+        <select id="meMergeTarget" class="inp"></select>
+        <label class="flex items-center gap-2 text-[11px]"><input id="meMergeDelete" type="checkbox" checked /> Hapus modul kosong ini setelah digabung</label>
+        <button id="modMergeBtn" class="btn btn-ok w-full">Gabungkan sekarang</button>
+      </div>
     </div>
   </div>
 
@@ -306,7 +317,7 @@
     <div class="card w-full max-w-lg space-y-3 my-10">
       <div class="flex items-center justify-between"><h3 class="font-display font-bold text-sm">Topik / Submodul</h3>
         <button id="topicClose" class="btn btn-g"><i class="fa-solid fa-xmark"></i></button></div>
-      <p class="text-[11px] text-slate-500">Ganti nama topik untuk seluruh soal di modul ini. Bila nama baru sudah ada, kedua topik otomatis digabung.</p>
+      <p class="text-[11px] text-slate-500">Seret topik (ikon ⋮⋮) ke posisi baru, atau pakai ↑ ↓ (menentukan urutan topik dan urutan mengerjakan soal di halaman mahasiswa; isi soalnya tidak diubah). Ganti nama topik untuk seluruh soal di modul ini. Bila nama baru sudah ada, kedua topik otomatis digabung.</p>
       <div id="topicList" class="space-y-1.5 text-xs max-h-[55vh] overflow-y-auto"></div>
     </div>
   </div>

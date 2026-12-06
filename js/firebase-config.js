@@ -72,6 +72,12 @@ export const IrisDB = {
     return snap.docs.map(toData).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
   },
 
+  // Baca satu dokumen modul saja (1 pembacaan) untuk cek versi terbaru sebelum memakai cache soal
+  async fetchModule(id) {
+    const snap = await getDoc(doc(db, "modules", id));
+    return snap.exists() ? toData(snap) : null;
+  },
+
   async saveModule(m) {
     const id = m.id || `mod_${Date.now().toString(36)}`;
     const payload = {
@@ -261,6 +267,32 @@ export const IrisDB = {
     return ids.length;
   },
 
+  // Gabungkan seluruh soal (termasuk yang diarsipkan) satu modul ke modul lain.
+  // Urutan soal asal dipertahankan dan ditaruh di akhir modul tujuan; urutan topik asal ikut ditambahkan.
+  async mergeModules(fromId, toId, user, { deleteSource = false } = {}) {
+    if (!fromId || !toId || fromId === toId) throw new Error("Pilih dua modul yang berbeda.");
+    const [from, to] = await Promise.all([getDoc(doc(db, "modules", fromId)), getDoc(doc(db, "modules", toId))]);
+    if (!from.exists() || !to.exists()) throw new Error("Modul tidak ditemukan.");
+    const fm = toData(from), tm = toData(to);
+    const qs = await this.fetchQuestionsByModule(fromId); // sudah terurut
+    const moved = qs.length ? await this.moveQuestions(fromId, toId, qs.map(q => q.id), user) : 0;
+    // gabungkan urutan topik: urutan modul tujuan dulu, topik baru dari modul asal menyusul
+    const order = [...(tm.topicOrder || [])];
+    const seen = new Set(order);
+    const add = t => { if (t && !seen.has(t)) { seen.add(t); order.push(t); } };
+    (fm.topicOrder || []).forEach(add);
+    qs.forEach(q => add((q.topic || "Umum").trim()));
+    const all = await this.fetchQuestionsByModule(toId);
+    const existing = new Set(all.map(q => (q.topic || "Umum").trim()));
+    await this.setTopicOrder(toId, order.filter(t => existing.has(t)));
+    let deleted = false;
+    if (deleteSource) {
+      const left = await this.fetchQuestionsByModule(fromId);
+      if (left.length === 0) { await deleteDoc(doc(db, "modules", fromId)); deleted = true; }
+    }
+    return { moved, deleted };
+  },
+
   // Ganti nama / gabungkan topik (submodul) untuk seluruh soal di satu modul
   async renameTopic(moduleId, fromTopic, toTopic, user) {
     const qs = (await this.fetchQuestionsByModule(moduleId)).filter(q => (q.topic || "Umum").trim() === fromTopic);
@@ -360,10 +392,20 @@ export const IrisDB = {
     return snap.docs.map(toData).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   },
 
-  async resolveReports(ids) {
+  // Selesai: laporan TIDAK dihapus, hanya ditandai (riwayat tetap ada di tab "Selesai"). Siapa yang menyelesaikan dicatat untuk admin.
+  async resolveReports(ids, user) {
     for (let i = 0; i < ids.length; i += CHUNK) {
       const batch = writeBatch(db);
-      ids.slice(i, i + CHUNK).forEach(id => batch.update(doc(db, "reports", id), { status: "resolved", resolved_at: serverTimestamp() }));
+      ids.slice(i, i + CHUNK).forEach(id =>
+        batch.update(doc(db, "reports", id), { status: "resolved", resolved_at: serverTimestamp(), resolvedAtMs: Date.now(), resolvedBy: lc(user?.email) }));
+      await batch.commit();
+    }
+  },
+
+  async reopenReports(ids) {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      ids.slice(i, i + CHUNK).forEach(id => batch.update(doc(db, "reports", id), { status: "open", reopenedAtMs: Date.now() }));
       await batch.commit();
     }
   },

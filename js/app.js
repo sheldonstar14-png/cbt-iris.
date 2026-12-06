@@ -411,6 +411,15 @@ async function selectModule(moduleId) {
   box.innerHTML = `<div class="py-4 text-center text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Mengambil soal...</div>`;
 
   try {
+    // Cek versi terbaru modul ini (hanya 1 pembacaan). Bila ada perbaikan, soal diambil ulang otomatis.
+    try {
+      const fresh = await window.IrisDB.fetchModule(moduleId);
+      if (fresh && ["active", "upcoming"].includes(fresh.status || "active")) {
+        const i = STATE.modules.findIndex(m => m.id === moduleId);
+        if (i >= 0) STATE.modules[i] = { ...STATE.modules[i], ...fresh };
+        STATE.selectedModule = STATE.modules[i] || STATE.selectedModule;
+      }
+    } catch (e) { /* offline: pakai data yang ada */ }
     const questions = await loadQuestionsCached(STATE.selectedModule);
     if (token !== selectToken) return; // user keburu pindah modul
     STATE.allQuestions = questions;
@@ -586,7 +595,8 @@ async function persistCurrentSession() {
       timerSec: STATE.timerSec,
       answeredCount,
       totalCount: STATE.quizQuestions.length,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      ...(STATE.sessionMeta || {}) // finished, finishedAt, scorePct, dst. (riwayat selesai tetap tersimpan)
     })
   );
 
@@ -624,7 +634,9 @@ async function renderSavedSessionsList() {
   }
 
   sessions.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const topSessions = sessions.slice(0, 4);
+  const activeSess = sessions.filter(x => !x.finished).slice(0, 4);
+  const historySess = sessions.filter(x => x.finished).slice(0, 10);
+  const topSessions = [...activeSess, ...historySess];
 
   if (topSessions.length === 0) {
     wrap.classList.add("hidden");
@@ -632,35 +644,41 @@ async function renderSavedSessionsList() {
     return;
   }
 
-  wrap.classList.remove("hidden");
-  wrap.innerHTML = `
-    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-1">
-      <i class="fa-solid fa-clock-rotate-left mr-1"></i> Lanjutkan Sesi Tersimpan
-    </p>
-    ${topSessions
-      .map(
-        s => `
+  const fmt = ms => (ms ? new Date(ms).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "");
+  const row = s => {
+    const done = !!s.finished;
+    const tone = done
+      ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
+      : "bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40";
+    const txt = done ? "text-emerald-800 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300";
+    const sub = done ? "text-emerald-700/80 dark:text-emerald-400/80" : "text-amber-700/80 dark:text-amber-400/80";
+    return `
       <div class="flex items-center gap-1.5">
         <button type="button" data-resume-id="${escapeHTML(s.sessionId)}"
-                class="resumeBtn flex-1 text-left px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition">
-          <div class="flex items-center justify-between text-xs font-bold text-amber-800 dark:text-amber-300">
+                class="resumeBtn flex-1 text-left px-3.5 py-2.5 rounded-xl border transition ${tone}">
+          <div class="flex items-center justify-between text-xs font-bold ${txt}">
             <span class="truncate">${escapeHTML(s.moduleTitle)}</span>
-            <span class="ml-2 shrink-0">${s.answeredCount || 0}/${s.totalCount || 0}</span>
+            <span class="ml-2 shrink-0">${done ? (typeof s.scorePct === "number" ? s.scorePct + "%" : "Selesai") : (s.answeredCount || 0) + "/" + (s.totalCount || 0)}</span>
           </div>
-          <p class="text-[10px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">Mode ${s.mode === "exam" ? "Ujian" : "Instan"} • Klik untuk lanjutkan</p>
+          <p class="text-[10px] ${sub} mt-0.5">Mode ${s.mode === "exam" ? "Ujian" : "Instan"} • ${done ? `Selesai ${fmt(s.finishedAt)} • ${s.answeredCount || 0}/${s.totalCount || 0} dijawab • Klik untuk lihat hasil` : "Klik untuk lanjutkan"}</p>
         </button>
-        <button type="button" data-del-sess="${escapeHTML(s.sessionId)}" title="Hapus Sesi"
+        <button type="button" data-del-sess="${escapeHTML(s.sessionId)}" title="Hapus"
                 class="delSessBtn w-9 h-11 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-rose-100 hover:text-rose-600 text-slate-500 flex items-center justify-center transition shrink-0">
           <i class="fa-solid fa-trash-can text-xs"></i>
         </button>
-      </div>`
-      )
-      .join("")}`;
+      </div>`;
+  };
+  const head = (icon, t) => `<p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-1"><i class="fa-solid ${icon} mr-1"></i> ${t}</p>`;
+
+  wrap.classList.remove("hidden");
+  wrap.innerHTML =
+    (activeSess.length ? head("fa-clock-rotate-left", "Lanjutkan Sesi Tersimpan") + activeSess.map(row).join("") : "") +
+    (historySess.length ? head("fa-list-check", "Riwayat Pengerjaan") + historySess.map(row).join("") : "");
 
   wrap.querySelectorAll(".resumeBtn").forEach(btn =>
     btn.addEventListener("click", () => {
       const target = topSessions.find(x => x.sessionId === btn.dataset.resumeId);
-      if (target) resumeSavedSession(target);
+      if (target) resumeSavedSession(target, { showResult: !!target.finished });
     })
   );
 
@@ -674,12 +692,12 @@ async function renderSavedSessionsList() {
         await window.IrisDB.deleteUserSession(STATE.user.uid, sid).catch(() => {});
       }
       renderSavedSessionsList();
-      showToast("Sesi tersimpan dihapus.", "info");
+      showToast("Sesi dihapus.", "info");
     })
   );
 }
 
-async function resumeSavedSession(sess) {
+async function resumeSavedSession(sess, opts = {}) {
   try {
     if (STATE.selectedModuleId !== sess.moduleId || STATE.allQuestions.length === 0) {
       await selectModule(sess.moduleId);
@@ -704,7 +722,17 @@ async function resumeSavedSession(sess) {
     STATE.maxStreak = sess.maxStreak || 0;
     STATE.timerSec = typeof sess.timerSec === "number" ? sess.timerSec : orderedQs.length * 60;
 
+    STATE.sessionMeta = sess.finished
+      ? { finished: true, finishedAt: sess.finishedAt, scorePct: sess.scorePct, correct: sess.correct, wrong: sess.wrong, skip: sess.skip, gameOver: !!sess.gameOver }
+      : null;
+    STATE.gameOver = !!sess.gameOver;
+
     syncSettingButtons();
+    if (opts.showResult && sess.finished) {
+      STATE.activeSessionId = null; // hanya melihat hasil; riwayat tidak diubah
+      await finishQuiz({ replay: true });
+      return;
+    }
     launchQuizUI();
     showToast("Sesi latihan dilanjutkan!", "success");
   } catch (err) {
@@ -725,6 +753,7 @@ function sortByTopicOrder(questions) {
 
 function startNewSession(questions) {
   STATE.activeSessionId = `sess_${STATE.selectedModuleId}_${Date.now()}`;
+  STATE.sessionMeta = null;
   STATE.quizQuestions = STATE.order === "shuffle" ? shuffleArray(questions) : sortByTopicOrder(questions);
   STATE.idx = 0;
   STATE.answers = {};
@@ -1131,7 +1160,7 @@ function initQuizControls() {
 /* =========================================================
    HASIL, ANALITIK, EKSPOR & PDF
    ========================================================= */
-async function finishQuiz() {
+async function finishQuiz(opts = {}) {
   clearInterval(STATE.timerInterval);
 
   let totalScore = 0;
@@ -1224,14 +1253,10 @@ async function finishQuiz() {
     .join("");
   bindImageFallbacks($("resultReviewList"), { report: false });
 
-  // Sesi selesai → hapus dari penyimpanan
-  if (STATE.activeSessionId) {
-    const local = getLocalSessions();
-    delete local[STATE.activeSessionId];
-    saveLocalSessions(local);
-    if (STATE.user && STATE.authMode === "google") {
-      await window.IrisDB.deleteUserSession(STATE.user.uid, STATE.activeSessionId).catch(() => {});
-    }
+  // Sesi selesai → TIDAK dihapus: ditandai selesai dan tetap tersimpan sebagai riwayat pengerjaan
+  if (!opts.replay && STATE.activeSessionId) {
+    STATE.sessionMeta = { finished: true, finishedAt: Date.now(), scorePct: finalPct, correct, wrong, skip, gameOver: !!STATE.gameOver };
+    await persistCurrentSession();
     STATE.activeSessionId = null;
   }
 
@@ -1301,6 +1326,9 @@ async function printResultReport() {
   try {
     const e = escapeHTML;
     const title = STATE.selectedModule?.title || "CBT Iris";
+    // Nama file PDF = judul modul (dibersihkan dari karakter yang dilarang di nama file)
+    const fname = title.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "CBT Iris";
+    // Semua soal dulu (tanpa kunci), lalu satu halaman pembahasan per soal. Tautan di PDF saling terhubung.
     let correct = 0, wrong = 0, skip = 0, sum = 0;
     qs.forEach(q => {
       const a = STATE.answers[q.id];
@@ -1309,8 +1337,25 @@ async function printResultReport() {
     });
     const pct = Math.round((sum / qs.length) * 100);
     const logo = new URL("assets/logo.png", location.href).href;
+    const nl = t => e(t).replace(/\n/g, "<br>");
 
-    const items = qs.map((q, i) => {
+    const soalHtml = qs.map((q, i) => {
+      const prak = isPrakQ(q);
+      const img = getImageUrl(q);
+      let body = "";
+      if (prak) {
+        body = `<table>` + getPraktikumSlots(q).map(s => `<tr><td class="lbl">${e(s.label)}</td><td class="line"></td></tr>`).join("") + `</table>`;
+      } else {
+        const opts = getOptions(q);
+        body = Object.keys(opts).map(L => `<div class="opt"><b>${L}.</b> ${e(opts[L])}</div>`).join("");
+      }
+      return `<section class="q" id="s${i + 1}"><div class="qh"><b>Soal ${i + 1}</b> · ${e(q.topic || "Umum")}
+        <a class="go" href="#p${i + 1}">Lihat pembahasan &rarr;</a></div>
+        <p class="qt">${nl(getQuestionText(q))}</p>
+        ${img ? `<img src="${e(img)}" alt="">` : ""}${body}</section>`;
+    }).join("");
+
+    const pembHtml = qs.map((q, i) => {
       const a = STATE.answers[q.id] || {};
       const prak = isPrakQ(q);
       const st = !a.submitted ? "Tidak dijawab" : a.status === "correct" ? "Benar" : a.status === "partial" ? "Sebagian" : "Salah";
@@ -1332,15 +1377,22 @@ async function printResultReport() {
           return `<div class="opt ${isK ? "key" : isP ? "pick" : ""}"><b>${L}.</b> ${e(opts[L])}${isK ? " <i>(kunci)</i>" : ""}${isP && !isK ? " <i>(jawabanmu)</i>" : ""}</div>`;
         }).join("");
       }
-      const extra = [q.explanation && `<div class="box"><b>Pembahasan</b><br>${e(q.explanation).replace(/\n/g, "<br>")}</div>`,
-        q.mnemonic && `<div class="box"><b>Mnemonic</b><br>${e(q.mnemonic).replace(/\n/g, "<br>")}</div>`,
-        getNote(q) && `<div class="box"><b>Catatan</b><br>${e(getNote(q)).replace(/\n/g, "<br>")}</div>`].filter(Boolean).join("");
-      return `<section class="q"><div class="qh"><b>Soal ${i + 1}</b> · ${e(q.topic || "Umum")} <span class="st ${cls}">${st}</span></div>
-        <p class="qt">${e(getQuestionText(q)).replace(/\n/g, "<br>")}</p>
-        ${img ? `<img src="${e(img)}" alt="">` : ""}${body}${extra}</section>`;
+      const extra = [q.explanation && `<div class="box"><b>Pembahasan</b><br>${nl(q.explanation)}</div>`,
+        q.mnemonic && `<div class="box"><b>Mnemonic</b><br>${nl(q.mnemonic)}</div>`,
+        getNote(q) && `<div class="box"><b>Catatan</b><br>${nl(getNote(q))}</div>`].filter(Boolean).join("");
+      return `<section class="q pg" id="p${i + 1}"><div class="qh"><b>Pembahasan soal ${i + 1}</b> · ${e(q.topic || "Umum")} <span class="st ${cls}">${st}</span></div>
+        <p class="qt">${nl(getQuestionText(q))}</p>
+        ${img ? `<img src="${e(img)}" alt="">` : ""}${body}${extra}
+        <a class="go back" href="#s${i + 1}">&larr; Kembali ke soal ${i + 1}</a> <a class="go back" href="#toc">&uarr; Daftar isi</a></section>`;
     }).join("");
 
-    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Hasil — ${e(title)}</title><style>
+    // Daftar isi per topik: tiap nomor soal adalah tautan ke soalnya
+    const tmap = new Map();
+    qs.forEach((q, i) => { const t = (q.topic || "Umum").trim(); if (!tmap.has(t)) tmap.set(t, []); tmap.get(t).push(i + 1); });
+    const tocHtml = `<div class="toc" id="toc"><b>Daftar isi per topik</b>` + Array.from(tmap.entries()).map(([t, ns]) =>
+      `<div class="tr"><span class="tn">${e(t)} <small>(${ns.length})</small></span><span>${ns.map(n => `<a href="#s${n}">${n}</a>`).join(" ")}</span></div>`).join("") + `</div>`;
+
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>${e(fname)}</title><style>
       @page{size:A4;margin:14mm}
       *{box-sizing:border-box}body{font:12px/1.5 Arial,Helvetica,sans-serif;color:#111;margin:0}
       .hd{display:flex;align-items:center;gap:12px;border-bottom:2px solid #0f766e;padding-bottom:8px;margin-bottom:10px}
@@ -1348,15 +1400,20 @@ async function printResultReport() {
       .sum{display:flex;gap:8px;margin:8px 0 12px}.sum div{flex:1;border:1px solid #ccc;border-radius:6px;padding:6px;text-align:center}
       .sum b{display:block;font-size:16px}
       .q{border:1px solid #ccc;border-radius:6px;padding:8px 10px;margin:0 0 9px;break-inside:avoid-page}
+      .pg{break-before:page;margin:0}
       .qh{color:#0f766e;margin-bottom:3px}.st{float:right;font-weight:700}.ok{color:#047857}.no{color:#be123c}.sk{color:#64748b}
-      .qt{margin:2px 0 5px;font-weight:600}.q img{max-height:160px;max-width:100%;display:block;margin:4px 0;border:1px solid #ddd}
+      .go{float:right;color:#0f766e;font-weight:700;text-decoration:none;border:1px solid #0f766e;border-radius:5px;padding:1px 8px;font-size:11px}
+      .back{float:none;display:inline-block;margin-top:10px}
+      .toc{border:1px solid #ccc;border-radius:6px;padding:8px 10px;margin:0 0 12px}.tr{display:flex;gap:10px;padding:3px 0;border-bottom:1px dotted #ddd}.tn{flex:0 0 38%;font-weight:600}
+      .tr a{display:inline-block;min-width:22px;text-align:center;margin:1px;padding:0 4px;border:1px solid #0f766e;border-radius:4px;color:#0f766e;text-decoration:none;font-size:11px}
+      .qt{margin:2px 0 5px;font-weight:600}.q img{max-height:170px;max-width:100%;display:block;margin:4px 0;border:1px solid #ddd}
       .opt{padding:2px 6px;margin:1px 0;border-radius:4px}.key{background:#d1fae5}.pick{background:#ffe4e6}
       .box{background:#f1f5f9;border-radius:5px;padding:5px 8px;margin-top:5px}
-      table{width:100%;border-collapse:collapse}td{padding:2px 4px;border-bottom:1px solid #eee;vertical-align:top}.lbl{width:20%;font-weight:700}
+      table{width:100%;border-collapse:collapse}td{padding:2px 4px;border-bottom:1px solid #eee;vertical-align:top}.lbl{width:20%;font-weight:700}.line{border-bottom:1px solid #777;height:20px}
     </style></head><body>
-      <div class="hd"><img src="${e(logo)}" alt=""><div><h1>${e(title)}</h1><p>Laporan hasil latihan · ${new Date().toLocaleString("id-ID")}</p></div></div>
+      <div class="hd"><img src="${e(logo)}" alt=""><div><h1>${e(title)}</h1><p>${qs.length} soal · ${new Date().toLocaleString("id-ID")} · tekan "Lihat pembahasan" di tiap soal</p></div></div>
       <div class="sum"><div><b>${pct}%</b>Skor</div><div><b>${correct}</b>Benar</div><div><b>${wrong}</b>Salah</div><div><b>${skip}</b>Kosong</div><div><b>${qs.length}</b>Total</div></div>
-      ${items}</body></html>`;
+      ${tocHtml}${soalHtml}${pembHtml}</body></html>`;
 
     const frame = document.createElement("iframe");
     frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
@@ -1370,11 +1427,15 @@ async function printResultReport() {
       Promise.all(imgs.map(im => (im.complete ? 1 : new Promise(r => { im.onload = im.onerror = r; })))),
       new Promise(r => setTimeout(r, 6000))
     ]);
-    const cleanup = () => setTimeout(() => frame.remove(), 1000);
+    // Chrome memakai judul halaman utama sebagai nama file saat simpan PDF; set sementara lalu kembalikan
+    const prevTitle = document.title;
+    document.title = fname;
+    const cleanup = () => { document.title = prevTitle; setTimeout(() => frame.remove(), 1000); };
     frame.contentWindow.addEventListener("afterprint", cleanup);
+    window.addEventListener("afterprint", () => { document.title = prevTitle; }, { once: true });
     frame.contentWindow.focus();
     frame.contentWindow.print();
-    setTimeout(() => { if (frame.isConnected) frame.remove(); }, 120000);
+    setTimeout(() => { document.title = prevTitle; if (frame.isConnected) frame.remove(); }, 120000);
   } catch (err) {
     console.error("Cetak gagal:", err);
     showToast("Gagal menyiapkan cetakan: " + (err.message || err), "error");
@@ -1453,3 +1514,24 @@ function boot() {
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
 else boot();
+
+/* ---------- Pemberitahuan pembaruan soal (tidak mengubah kuis yang sedang berjalan) ---------- */
+(function watchQuestionUpdates() {
+  let busy = false;
+  async function check() {
+    const id = STATE.selectedModuleId;
+    if (busy || !id || !STATE.quizQuestions?.length || document.hidden) return;
+    busy = true;
+    try {
+      const fresh = await window.IrisDB.fetchModule(id);
+      const cur = STATE.selectedModule?.version ?? null;
+      if (fresh && fresh.version != null && cur != null && fresh.version !== cur && STATE._notifiedVersion !== fresh.version) {
+        STATE._notifiedVersion = fresh.version;
+        showToast("Ada pembaruan soal. Kuis ini tetap memakai soal lama; selesai dulu, lalu pilih modul lagi untuk memakai versi terbaru.", "warn");
+      }
+    } catch (e) { /* offline: abaikan */ }
+    busy = false;
+  }
+  setInterval(check, 5 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+})();

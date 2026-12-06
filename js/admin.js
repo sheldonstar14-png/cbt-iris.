@@ -752,6 +752,8 @@ function openModEdit(m) {
   $("meDesc").value = m.description || "";
   $("meType").value = m.type || "cbt";
   $("meStatus").value = m.status || "active";
+  $("meMergeTarget").innerHTML = `<option value="">— pilih modul tujuan —</option>` +
+    S.modules.filter(x => x.id !== m.id).map(x => `<option value="${esc(x.id)}">${esc(x.title)} (${x.type === "praktikum" ? "Praktikum" : "CBT"}${x.status && x.status !== "active" ? ", " + STATUS_LABEL[x.status] : ""}) · ${x.questionCount || 0} soal</option>`).join("");
   $("modEditModal").classList.remove("hidden");
 }
 
@@ -759,6 +761,19 @@ function initModEdit() {
   const close = () => { $("modEditModal").classList.add("hidden"); editingModuleId = null; };
   $("modEditClose").addEventListener("click", close);
   $("modEditCancel").addEventListener("click", close);
+  $("modMergeBtn").addEventListener("click", () =>
+    guard($("modMergeBtn"), async () => {
+      const from = modById(editingModuleId), to = modById($("meMergeTarget").value);
+      if (!from || !to) throw new Error("Pilih modul tujuan dulu.");
+      if ((from.type || "cbt") !== (to.type || "cbt") && !confirm("Tipe modul berbeda (CBT dan Praktikum). Soal bisa tampil salah. Tetap gabungkan?")) return;
+      const del = $("meMergeDelete").checked;
+      if (!confirm(`Gabungkan "${from.title}" (${from.questionCount || 0} soal) ke "${to.title}"${del ? " dan hapus modul ini bila kosong" : ""}?`)) return;
+      const r = await DB().mergeModules(from.id, to.id, S.user, { deleteSource: del });
+      close();
+      await loadModules();
+      toast(`${r.moved} soal digabung ke "${to.title}"${r.deleted ? "; modul asal dihapus." : "."}`, "success");
+    })
+  );
   $("modEditSave").addEventListener("click", () =>
     guard($("modEditSave"), async () => {
       const title = $("meTitle").value.trim();
@@ -986,47 +1001,84 @@ async function loadReports() {
   } catch (err) {
     return (box.innerHTML = `<p class="text-rose-500">${esc(err.message)}</p>`);
   }
-  const open = S.reports.filter(r => r.status !== "resolved");
+  renderReports();
+}
+
+function groupReports(list) {
   const groups = new Map();
-  open.forEach(r => {
+  list.forEach(r => {
     const k = r.questionId || r.id;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(r);
   });
-  $("laporanBadge").textContent = groups.size;
-  $("laporanBadge").classList.toggle("hidden", groups.size === 0);
-  if (groups.size === 0) return (box.innerHTML = `<p class="text-slate-400 italic">Tidak ada laporan terbuka. 🎉</p>`);
+  return groups;
+}
 
-  box.innerHTML = [...groups.entries()]
-    .sort((a, b) => b[1].length - a[1].length)
+function renderReports() {
+  const box = $("reportList");
+  const view = S.reportView || "open";
+  const openG = groupReports(S.reports.filter(r => r.status !== "resolved"));
+  const doneG = groupReports(S.reports.filter(r => r.status === "resolved"));
+  $("laporanBadge").textContent = openG.size;
+  $("laporanBadge").classList.toggle("hidden", openG.size === 0);
+  $("repCountOpen").textContent = openG.size;
+  $("repCountDone").textContent = doneG.size;
+  $("repViewOpen").className = "btn " + (view === "open" ? "btn-p" : "btn-g");
+  $("repViewDone").className = "btn " + (view === "resolved" ? "btn-p" : "btn-g");
+
+  const groups = view === "open" ? openG : doneG;
+  box._groups = groups;
+  if (groups.size === 0) {
+    return (box.innerHTML = view === "open"
+      ? `<p class="text-slate-400 italic">Tidak ada laporan terbuka. 🎉</p>`
+      : `<p class="text-slate-400 italic">Belum ada laporan yang diselesaikan.</p>`);
+  }
+
+  const lastDone = rs => Math.max(...rs.map(r => r.resolvedAtMs || 0));
+  const entries = [...groups.entries()].sort((a, b) =>
+    view === "open" ? b[1].length - a[1].length : lastDone(b[1]) - lastDone(a[1]));
+
+  box.innerHTML = entries
     .map(([qid, rs]) => {
       const first = rs[0];
-      return `<div class="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/20 p-3 space-y-1">
+      const done = view === "resolved";
+      const resolvers = [...new Set(rs.map(r => r.resolvedBy).filter(Boolean))];
+      const when = lastDone(rs);
+      const tone = done
+        ? "border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20"
+        : "border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/20";
+      return `<div class="rounded-xl border ${tone} p-3 space-y-1">
         <div class="flex justify-between gap-2 flex-wrap">
           <b>"${esc(first.questionPreview || qid)}"</b>
-          <span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">${rs.length} laporan</span>
+          <span class="px-2 py-0.5 rounded-full ${done ? "bg-emerald-600" : "bg-rose-600"} text-white text-[10px] font-bold">${rs.length} laporan</span>
         </div>
         <div class="text-[11px] text-slate-500">${esc(first.moduleTitle || "")}</div>
-        ${rs.map(r => `<div class="text-[11px] border-t border-rose-200/60 pt-1"><b>${esc(r.category || "Kendala")}</b> · ${esc(r.reporterName || "Anonim")} · ${fmtDate(r.createdAtMs)}<br>${esc(r.description || "")}</div>`).join("")}
+        ${rs.map(r => `<div class="text-[11px] border-t border-slate-200/70 dark:border-slate-700/70 pt-1"><b>${esc(r.category || "Kendala")}</b> · ${esc(r.reporterName || "Anonim")} · ${fmtDate(r.createdAtMs)}<br>${esc(r.description || "")}</div>`).join("")}
+        ${done ? `<div class="text-[11px] text-emerald-700 dark:text-emerald-300 pt-1">✔ Diselesaikan${resolvers.length ? " oleh " + esc(resolvers.join(", ")) : ""}${when ? " · " + fmtDate(when) : ""}</div>` : ""}
         <div class="flex gap-1 pt-1">
           <button class="btn btn-g !py-1" data-r-open="${esc(qid)}" data-r-mod="${esc(first.moduleId || "")}">Buka soal</button>
-          <button class="btn btn-ok !py-1" data-r-done="${esc(qid)}">Tandai selesai (${rs.length})</button>
+          ${done
+            ? `<button class="btn btn-g !py-1" data-r-reopen="${esc(qid)}">Buka kembali</button>`
+            : `<button class="btn btn-ok !py-1" data-r-done="${esc(qid)}">Tandai selesai (${rs.length})</button>`}
         </div></div>`;
     })
     .join("");
-
-  box._groups = groups;
 }
 
 function initReports() {
   $("reloadReportsBtn").addEventListener("click", () => guard(null, loadReports));
+  $("repViewOpen").addEventListener("click", () => { S.reportView = "open"; renderReports(); });
+  $("repViewDone").addEventListener("click", () => { S.reportView = "resolved"; renderReports(); });
   $("reportList").addEventListener("click", e => {
     const b = e.target.closest("button");
     if (!b) return;
     const groups = $("reportList")._groups;
     if (b.dataset.rDone) {
       const ids = (groups?.get(b.dataset.rDone) || []).map(r => r.id);
-      guard(b, async () => { await DB().resolveReports(ids); toast("Laporan diselesaikan.", "success"); await loadReports(); });
+      guard(b, async () => { await DB().resolveReports(ids, S.user); toast("Laporan dipindah ke tab Selesai.", "success"); await loadReports(); });
+    } else if (b.dataset.rReopen) {
+      const ids = (groups?.get(b.dataset.rReopen) || []).map(r => r.id);
+      guard(b, async () => { await DB().reopenReports(ids); toast("Laporan dibuka kembali.", "success"); await loadReports(); });
     } else if (b.dataset.rOpen) {
       const modId = b.dataset.rMod;
       guard(b, async () => {
