@@ -48,6 +48,12 @@ service cloud.firestore {
       }
     }
 
+    // ---------- Bundel soal (salinan soal per modul untuk dibaca mahasiswa; hemat pembacaan) ----------
+    match /bundles/{bundleId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // ---------- Usulan soal dari kontributor ----------
     match /proposals/{proposalId} {
       allow create: if isStaff() && request.resource.data.proposedBy == myEmail()

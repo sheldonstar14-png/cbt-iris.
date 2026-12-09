@@ -29,6 +29,7 @@ import {
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 import { SITE_CONFIG } from "./site-config.js";
+import { chunkQuestions, joinParts, catalogEntry, byModuleOrder, planPublish, sameCatalog, partId } from "./bundle.js";
 
 const app = initializeApp(SITE_CONFIG.firebase);
 let analytics = null;
@@ -69,7 +70,7 @@ export const IrisDB = {
   /* ===================== MODUL ===================== */
   async fetchModules() {
     const snap = await getDocs(collection(db, "modules"));
-    return snap.docs.map(toData).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+    return snap.docs.map(toData).sort(byModuleOrder);
   },
 
   // Baca satu dokumen modul saja (1 pembacaan) untuk cek versi terbaru sebelum memakai cache soal
@@ -89,6 +90,7 @@ export const IrisDB = {
       questionCount: Number(m.questionCount || 0),
       version: 1,
       createdAtMs: m.createdAtMs || Date.now(),
+      ...(m.order !== undefined ? { order: Number(m.order) } : {}),
       updated_at: serverTimestamp()
     };
     await setDoc(doc(db, "modules", id), payload, { merge: true });
@@ -97,6 +99,21 @@ export const IrisDB = {
 
   async updateModule(id, patch) {
     await setDoc(doc(db, "modules", id), { ...plain(patch), version: increment(1), updated_at: serverTimestamp() }, { merge: true });
+  },
+
+  /** Ubah data modul yang TIDAK memengaruhi isi soal (judul, status, mata kuliah, ikon…): tanpa menaikkan versi,
+   *  jadi cache soal di perangkat mahasiswa tidak dibuang dan bundel tidak dibuat ulang. */
+  async updateModuleMeta(id, patch) {
+    await setDoc(doc(db, "modules", id), { ...plain(patch), updated_at: serverTimestamp() }, { merge: true });
+  },
+
+  /** Simpan urutan tampil modul (array id berurutan) */
+  async setModuleOrder(orderedIds) {
+    for (let i = 0; i < orderedIds.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      orderedIds.slice(i, i + CHUNK).forEach((id, k) => batch.set(doc(db, "modules", id), { order: i + k + 1 }, { merge: true }));
+      await batch.commit();
+    }
   },
 
   /** Urutan tampil topik di halaman mahasiswa (tidak mengubah soal, tidak menaikkan versi/cache). */
@@ -443,13 +460,24 @@ export const IrisDB = {
     }
   },
 
+  /** 1 pembacaan: nama situs, pengumuman, konfigurasi CMS (cms) dan katalog modul (catalog) */
   async getPublicSettings() {
     try {
       const s = await getDoc(doc(db, "settings", "public"));
-      return s.exists() ? s.data() : {};
+      if (!s.exists()) return {};
+      const { updated_at, ...rest } = s.data();
+      return rest;
     } catch {
       return {};
     }
+  },
+
+  /** Simpan konfigurasi CMS (tampilan + isi halaman). siteName & announcement ikut disinkronkan untuk kompatibilitas. */
+  async saveCms(cms, announcement) {
+    const patch = { cms: plain(cms), cmsAtMs: Date.now(), siteName: cms?.brand?.siteName || SITE_CONFIG.defaultSiteName };
+    if (announcement) patch.announcement = plain(announcement);
+    await setDoc(doc(db, "settings", "public"), { ...patch, updated_at: serverTimestamp() }, { merge: true });
+    return patch.cmsAtMs;
   },
 
   async savePublicSettings(patch) {
@@ -481,6 +509,62 @@ export const IrisDB = {
       createdBy: email
     });
     await batch.commit();
+  },
+
+  /* ===================== KATALOG & BUNDEL (hemat pembacaan Firestore) ===================== */
+  /** Mahasiswa: ambil soal 1 modul dari bundel (1–3 pembacaan). Mengembalikan { version, questions } atau null. */
+  async fetchBundle(entry) {
+    const n = Number(entry?.bundleParts || 0);
+    if (!n) return null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const snaps = await Promise.all(Array.from({ length: n }, (_, i) => getDoc(doc(db, "bundles", partId(entry.id, i)))));
+      const joined = joinParts(snaps.map(s => (s.exists() ? s.data() : null)), n);
+      if (joined) return joined;
+    }
+    return null; // bagian hilang / sedang diterbitkan → pemanggil jatuh ke jalur lama
+  },
+
+  async _writeBundle(moduleId, version, questions, oldParts) {
+    const jsons = chunkQuestions(questions);
+    for (let i = 0; i < jsons.length; i++) {
+      await setDoc(doc(db, "bundles", partId(moduleId, i)), { moduleId, i, n: jsons.length, version: version ?? null, count: questions.length, json: jsons[i], updatedAtMs: Date.now() });
+    }
+    await this._deleteBundleParts(moduleId, oldParts, jsons.length);
+    return jsons.length;
+  },
+
+  async _deleteBundleParts(moduleId, oldParts, fromIndex = 0) {
+    for (let i = fromIndex; i < (oldParts || 0); i++) {
+      try { await deleteDoc(doc(db, "bundles", partId(moduleId, i))); } catch { /* sudah tidak ada */ }
+    }
+  },
+
+  /**
+   * Admin: terbitkan katalog modul + bundel soal. Hanya modul yang versinya berubah yang dibundel ulang.
+   * @param {{ force?: boolean, modules?: object[] }} opts  modules = daftar modul yang sudah dibaca (hemat pembacaan)
+   */
+  async publishCatalog({ force = false, modules } = {}) {
+    const mods = modules || (await this.fetchModules());
+    const pubSnap = await getDoc(doc(db, "settings", "public"));
+    const pub = pubSnap.exists() ? pubSnap.data() : {};
+    const oldCatalog = Array.isArray(pub.catalog) ? pub.catalog : [];
+    const plan = planPublish(mods, oldCatalog, { force });
+    const prevById = new Map(oldCatalog.map(e => [e.id, e]));
+    const entries = [];
+    let rebuilt = 0;
+    for (const m of mods.filter(x => ["active", "upcoming"].includes(x.status || "active")).sort(byModuleOrder)) {
+      let parts = prevById.get(m.id)?.bundleParts || 0;
+      if (plan.rebuild.includes(m.id)) {
+        const qs = (await this.fetchQuestionsByModule(m.id)).filter(q => !q.archived);
+        parts = await this._writeBundle(m.id, m.version ?? null, qs, parts);
+        rebuilt++;
+      }
+      entries.push(catalogEntry(m, parts));
+    }
+    for (const id of plan.drop) await this._deleteBundleParts(id, prevById.get(id)?.bundleParts || 0);
+    const changed = force || rebuilt > 0 || plan.drop.length > 0 || !sameCatalog(entries, oldCatalog);
+    if (changed) await setDoc(doc(db, "settings", "public"), { catalog: entries, catalogAtMs: Date.now(), updated_at: serverTimestamp() }, { merge: true });
+    return { rebuilt, total: entries.length, changed };
   },
 
   /* ===================== SESI LATIHAN PENGGUNA ===================== */
@@ -516,6 +600,57 @@ export const IrisDB = {
     return (await res.json()).secure_url;
   }
 };
+
+// ---------------------------------------------------------------------------
+// PENERBITAN OTOMATIS (hanya aktif di panel admin: IrisDB.autoPublish = true)
+// Setiap perubahan modul/soal menjadwalkan publishCatalog() 3,5 detik kemudian (digabung bila beruntun).
+// ---------------------------------------------------------------------------
+const MUTATORS = [
+  "saveModule", "updateModule", "updateModuleMeta", "setModuleOrder", "setTopicOrder", "deleteModule", "recountModule",
+  "saveQuestionsBatch", "updateQuestion", "setQuestionArchived", "deleteQuestion", "reorderQuestions", "bulkUpdateQuestions",
+  "bulkDeleteQuestions", "moveQuestions", "mergeModules", "renameTopic", "duplicateQuestion", "approveProposal"
+];
+let publishTimer = null;
+let publishRunning = null;
+let publishAgain = false;
+const emitPublish = (state, info = {}) => window.dispatchEvent(new CustomEvent("iris-publish", { detail: { state, ...info } }));
+
+async function runPublish(opts = {}) {
+  if (publishRunning) { publishAgain = true; return publishRunning; }
+  emitPublish("publishing");
+  publishRunning = (async () => {
+    try {
+      const r = await IrisDB.publishCatalog(opts);
+      emitPublish("ok", r);
+      return r;
+    } catch (err) {
+      console.error("Gagal menerbitkan katalog:", err);
+      emitPublish("error", { message: err.message });
+      throw err;
+    } finally {
+      publishRunning = null;
+      if (publishAgain) { publishAgain = false; scheduleAutoPublish(); }
+    }
+  })();
+  return publishRunning;
+}
+function scheduleAutoPublish() {
+  if (!IrisDB.autoPublish) return;
+  emitPublish("dirty");
+  clearTimeout(publishTimer);
+  publishTimer = setTimeout(() => { publishTimer = null; runPublish().catch(() => {}); }, 3500);
+}
+IrisDB.autoPublish = false;
+IrisDB.publishNow = (opts = {}) => { clearTimeout(publishTimer); publishTimer = null; return runPublish(opts); };
+IrisDB.isPublishPending = () => Boolean(publishTimer && !publishRunning) || Boolean(publishRunning);
+for (const name of MUTATORS) {
+  const orig = IrisDB[name];
+  IrisDB[name] = async function (...args) {
+    const result = await orig.apply(IrisDB, args);
+    scheduleAutoPublish();
+    return result;
+  };
+}
 
 window.IrisDB = IrisDB;
 export const IrisFirebase = window.IrisFirebase;

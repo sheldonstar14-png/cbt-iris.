@@ -18,6 +18,8 @@ import {
 } from "./engine-cbt.js";
 import { SITE_CONFIG } from "./site-config.js";
 import { cacheGet, cacheSet, isCacheFresh } from "./cache.js";
+import { mergeCms, bindCms, mdLite, tierFor, TONE_CLASS } from "./cms.js";
+import { byModuleOrder } from "./bundle.js";
 import { renderPraktikumEngine, evaluatePraktikum, getPraktikumSlots, collectPraktikumInputs } from "./engine-praktikum.js";
 
 const STATE = {
@@ -25,6 +27,8 @@ const STATE = {
   role: null, // owner | admin | contributor | null (dibaca dari Firestore, bukan hardcoded)
   searchTerm: "",
   publicSettings: {},
+  cms: mergeCms(null), // konfigurasi tampilan & isi (CMS); bawaan bila belum pernah disimpan
+  touched: { mode: false, gamif: false, order: false }, // pilihan sesi yang sudah diubah pengguna
   authMode: "guest", // "google" | "guest"
   modules: [],
   selectedModuleId: null,
@@ -51,6 +55,11 @@ const STATE = {
 };
 
 const $ = id => document.getElementById(id);
+const G = () => STATE.cms.session.gamification; // angka gamifikasi dari CMS
+const feat = name => Boolean(STATE.cms.features[name]);
+/** Teks antarmuka dari CMS; {n} dst. diganti dari `vars` */
+const t = (key, vars) => String(STATE.cms.texts[key] ?? "").replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] !== undefined ? vars[k] : m));
+const modeLabel = id => STATE.cms.session.modes.find(m => m.id === id)?.label || id;
 let selectToken = 0;
 let modulesPromise = null;
 
@@ -66,7 +75,7 @@ function isCurrentUserAdmin() {
 const currentQ = () => STATE.quizQuestions[STATE.idx];
 const isPrakQ = q => (q?.engineType ? q.engineType === "praktikum" : STATE.selectedModule?.type === "praktikum");
 // Gamifikasi hanya jalan di mode instan (di mode ujian akan membocorkan benar/salah)
-const isGamifOn = () => STATE.gamification && STATE.mode === "instant";
+const isGamifOn = () => G().enabled && STATE.gamification && STATE.mode === "instant";
 
 /* =========================================================
    UTILITIES (TOAST, SHUFFLE, MODAL)
@@ -139,17 +148,17 @@ function switchPage(pageId) {
 /* =========================================================
    THEME, ZOOM GAMBAR & HANDLER GLOBAL (tanpa inline JS)
    ========================================================= */
+function setDarkUI(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  if ($("themeIcon")) $("themeIcon").className = dark ? "fa-solid fa-sun text-sm text-amber-400" : "fa-solid fa-moon text-sm";
+}
+
 function initTheme() {
   const saved = localStorage.getItem("cbt_iris_theme");
-  const isDark = saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const apply = dark => {
-    document.documentElement.classList.toggle("dark", dark);
-    $("themeIcon").className = dark ? "fa-solid fa-sun text-sm text-amber-400" : "fa-solid fa-moon text-sm";
-  };
-  apply(isDark);
+  setDarkUI(window.IrisTheme ? window.IrisTheme.resolveDark(STATE.cms.theme.defaultMode, saved) : saved === "dark");
   $("themeToggle")?.addEventListener("click", () => {
     const nowDark = !document.documentElement.classList.contains("dark");
-    apply(nowDark);
+    setDarkUI(nowDark);
     localStorage.setItem("cbt_iris_theme", nowDark ? "dark" : "light");
   });
 }
@@ -263,6 +272,141 @@ function ensureModules() {
   return modulesPromise;
 }
 
+/* =========================================================
+   KONFIGURASI CMS → TAMPILAN
+   ========================================================= */
+const TYPE_ICON = { cbt: "fa-stethoscope", praktikum: "fa-microscope" };
+
+function applyCms(cms = STATE.cms) {
+  STATE.cms = cms;
+  window.IrisTheme?.apply(cms.theme);
+  bindCms(document, cms);
+
+  const name = cms.brand.siteName || SITE_CONFIG.defaultSiteName;
+  document.title = name;
+  document.querySelectorAll(".siteNameInline").forEach(el => (el.textContent = name));
+  ["siteNameHeader", "siteNameCover"].forEach(id => {
+    if ($(id)) $(id).textContent = name;
+  });
+  if (cms.brand.faviconUrl) {
+    document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(l => {
+      l.href = cms.brand.faviconUrl;
+      l.removeAttribute("sizes");
+    });
+  }
+  const hero = $("coverHero");
+  if (hero) {
+    const base = "px-6 sm:px-10 py-7 sm:py-9 text-white ";
+    const st = cms.brand.coverStyle;
+    // "classic" = biru→teal tetap seperti tampilan awal, tidak ikut warna tema
+    hero.className = base + (st === "solid" ? "bg-brand-600" : st === "gradient" ? "bg-gradient-to-br from-brand-600 via-brand-500 to-medi-600" : "");
+    hero.style.background = st === "classic" || !st ? "linear-gradient(135deg,#2563eb 0%,#3b82f6 50%,#0d9488 100%)" : "";
+  }
+
+  // dark/light bawaan (hanya bila pengguna belum memilih sendiri)
+  if (!localStorage.getItem("cbt_iris_theme") && window.IrisTheme) setDarkUI(window.IrisTheme.resolveDark(cms.theme.defaultMode, null));
+
+  // pilihan sesi: pakai bawaan CMS selama pengguna belum mengubahnya; pastikan pilihan masih diaktifkan
+  const s = cms.session;
+  if (!STATE.touched.mode || !s.modes.some(m => m.id === STATE.mode && m.enabled)) STATE.mode = s.defaultMode;
+  if (!STATE.touched.order || !s.orders.some(m => m.id === STATE.order && m.enabled)) STATE.order = s.defaultOrder;
+  if (!STATE.touched.gamif) STATE.gamification = Boolean(s.gamification.enabled && s.gamification.defaultOn);
+  if (!s.gamification.enabled) STATE.gamification = false;
+
+  renderSessionControls();
+  renderGuide();
+  renderHeaderLinks();
+  renderFooter();
+  renderReportCategories();
+  if ($("hintCostBadge")) $("hintCostBadge").textContent = "";
+  if (STATE.modules.length) renderModulesGrid();
+  if ($("pageQuiz") && !$("pageQuiz").classList.contains("hidden")) renderQuestion();
+}
+
+function renderGuide() {
+  const box = $("guideItems");
+  if (!box) return;
+  box.innerHTML = STATE.cms.guide.items.map(x => `<p>• ${mdLite(x)}</p>`).join("");
+}
+
+function linkHtml(l, cls) {
+  return `<a href="${escapeHTML(l.url)}" target="_blank" rel="noopener noreferrer" class="${cls}"><i class="fa-solid ${escapeHTML(l.icon)}"></i> ${escapeHTML(l.label)}</a>`;
+}
+function renderHeaderLinks() {
+  const nav = $("headerLinks");
+  if (!nav) return;
+  nav.innerHTML = STATE.cms.links
+    .map(l => linkHtml(l, "px-2.5 h-9 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition flex items-center gap-1.5"))
+    .join("");
+  nav.classList.toggle("md:flex", STATE.cms.links.length > 0);
+}
+function renderFooter() {
+  const f = $("siteFooter");
+  if (!f) return;
+  const links = STATE.cms.links;
+  const text = STATE.cms.brand.footer;
+  f.classList.toggle("cms-hidden", !links.length && !text);
+  $("footerLinks").innerHTML = links.map(l => linkHtml(l, "hover:text-brand-600 dark:hover:text-brand-400 font-semibold")).join("");
+  $("footerText").innerHTML = text ? mdLite(text) : "";
+}
+function renderReportCategories() {
+  const sel = $("reportType");
+  if (!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = STATE.cms.report.categories.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join("");
+  if (keep && STATE.cms.report.categories.includes(keep)) sel.value = keep;
+}
+
+/* ---------- kontrol pengaturan sesi (mode, gamifikasi, urutan) dari CMS ---------- */
+function segClass(kind, active, color = "brand") {
+  const base = `${kind} opt-btn flex-1 rounded-xl border-2 py-2 px-2 text-xs font-bold flex items-center justify-center gap-1`;
+  if (!active) return `${base} border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300`;
+  return color === "emerald"
+    ? `${base} border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300`
+    : `${base} border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300`;
+}
+
+function renderSessionControls() {
+  if (!$("modeBtns")) return;
+  const s = STATE.cms.session;
+  const g = s.gamification;
+  const btn = (kind, attr, it, active, color) =>
+    `<button type="button" data-${attr}="${escapeHTML(it.id)}" class="${segClass(kind, active, color)}">${it.icon ? `<i class="fa-solid ${escapeHTML(it.icon)}"></i>` : ""} ${escapeHTML(it.label)}</button>`;
+  const modes = s.modes.filter(m => m.enabled);
+  const orders = s.orders.filter(m => m.enabled);
+  $("modeBtns").innerHTML = modes.map(it => btn("modeBtn", "mode", it, it.id === STATE.mode)).join("");
+  $("orderBtns").innerHTML = orders.map(it => btn("orderBtn", "order", it, it.id === STATE.order)).join("");
+  $("gamifBtns").innerHTML = [
+    { id: "off", label: g.offLabel, icon: "fa-infinity" },
+    { id: "on", label: g.onLabel, icon: "fa-heart-pulse" }
+  ].map(it => btn("gamifBtn", "gamif", it, (it.id === "on") === STATE.gamification, "emerald")).join("");
+  $("modeWrap").classList.toggle("hidden", modes.length < 2);
+  $("orderWrap").classList.toggle("hidden", orders.length < 2);
+  $("gamifWrap").classList.toggle("hidden", !g.enabled);
+  $("sessionControls").classList.toggle("hidden", modes.length < 2 && orders.length < 2 && !g.enabled);
+}
+const syncSettingButtons = renderSessionControls;
+
+function applyPublicSettings() {
+  if (STATE.previewLock) return; // pratinjau Panel: draf yang dikirim admin tidak boleh ditimpa data tersimpan
+  const pub = STATE.publicSettings || {};
+  const cms = mergeCms(pub.cms);
+  if (!pub.cms && pub.siteName) cms.brand.siteName = pub.siteName; // situs lama: hanya nama yang tersimpan
+  applyCms(cms);
+  window.IrisTheme?.writeCache({ cms, siteName: cms.brand.siteName });
+
+  const ann = pub.announcement;
+  const bar = $("announcementBar");
+  if (bar) {
+    const show = Boolean(ann?.enabled && ann?.text);
+    bar.classList.toggle("hidden", !show);
+    if (show) bar.innerHTML = mdLite(ann.text);
+  }
+}
+
+/* =========================================================
+   DAFTAR MODUL (dari katalog di settings/public → 1 pembacaan)
+   ========================================================= */
 async function loadModulesFromFirestore() {
   const grid = $("moduleGrid");
   if (!grid) return;
@@ -270,39 +414,71 @@ async function loadModulesFromFirestore() {
   grid.innerHTML = `
     <div class="col-span-full py-8 text-center text-slate-400 text-xs">
       <i class="fa-solid fa-spinner fa-spin text-xl mb-2 text-brand-500"></i>
-      <p>Memuat daftar modul dari Cloud Firestore...</p>
+      <p>${escapeHTML(t("modulesLoading"))}</p>
     </div>`;
 
   try {
-    const [mods, pub] = await Promise.all([window.IrisDB.fetchModules(), window.IrisDB.getPublicSettings()]);
-    STATE.modules = mods.filter(m => ["active", "upcoming"].includes(m.status || "active")); // arsip & draf disembunyikan
-    STATE.publicSettings = pub || {};
+    const pub = (await window.IrisDB.getPublicSettings()) || {};
+    // Katalog dibuat admin saat menerbitkan. Bila belum ada (situs lama), jatuh ke jalur lama: baca semua dokumen modul.
+    const mods = Array.isArray(pub.catalog) ? pub.catalog : await window.IrisDB.fetchModules();
+    STATE.modules = mods.filter(m => ["active", "upcoming"].includes(m.status || "active")).sort(byModuleOrder); // arsip & draf disembunyikan
+    STATE.publicSettings = pub;
     applyPublicSettings();
     renderModulesGrid();
   } catch (err) {
     console.error("Gagal memuat modul:", err);
     grid.innerHTML = `
       <div class="col-span-full rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 p-4 text-xs text-rose-700 dark:text-rose-300">
-        <p class="font-bold">Gagal terhubung ke Cloud Firestore</p>
+        <p class="font-bold">Gagal terhubung ke server</p>
         <p class="mt-1">${escapeHTML(err.message || "Periksa koneksi internet atau aturan Firestore Rules.")}</p>
       </div>`;
   }
 }
 
-function applyPublicSettings() {
-  const name = STATE.publicSettings.siteName || SITE_CONFIG.defaultSiteName;
-  document.title = name;
-  document.querySelectorAll(".siteNameInline").forEach(el => (el.textContent = name));
-  ["siteNameHeader", "siteNameCover"].forEach(id => {
-    if ($(id)) $(id).textContent = name;
-  });
-  const ann = STATE.publicSettings.announcement;
-  const bar = $("announcementBar");
-  if (bar) {
-    const show = Boolean(ann?.enabled && ann?.text);
-    bar.classList.toggle("hidden", !show);
-    if (show) bar.textContent = ann.text;
-  }
+function moduleCard(m) {
+  const isPrak = m.type === "praktikum";
+  const active = STATE.selectedModuleId === m.id;
+  const course = STATE.cms.courses.find(c => c.id === m.courseId);
+  const badgeColor = isPrak
+    ? "bg-medi-100 dark:bg-medi-900/40 text-medi-700 dark:text-medi-300"
+    : "bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300";
+  const upcoming = m.status === "upcoming";
+  const locked = isModuleLocked(m);
+  const borderCls = locked
+    ? "border-dashed border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-900/10 opacity-80 cursor-not-allowed"
+    : active
+      ? "border-brand-500 bg-brand-50/70 dark:bg-brand-900/20 ring-2 ring-brand-500/30"
+      : "border-slate-200 dark:border-slate-700 hover:border-brand-400 bg-white dark:bg-slate-800/40";
+  const upcomingBadge = upcoming
+    ? `<span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"><i class="fa-solid fa-hourglass-half mr-1"></i>${escapeHTML(t("badgeUpcoming"))}</span>`
+    : "";
+  const footRight = locked
+    ? `<span class="text-amber-600 dark:text-amber-400"><i class="fa-solid fa-lock mr-1"></i>${escapeHTML(t("upcomingLocked"))}</span>`
+    : upcoming
+      ? `<span class="text-amber-600 dark:text-amber-400">${escapeHTML(active ? t("chosenMod") : t("tryUpcoming"))}</span>`
+      : `<span class="text-brand-600 dark:text-brand-400">${escapeHTML(active ? t("chosenMod") : t("chooseMod"))}</span>`;
+  const icon = m.icon || course?.icon || TYPE_ICON[isPrak ? "praktikum" : "cbt"];
+  const iconStyle = course ? `style="background:${course.color}22;color:${course.color}"` : "";
+
+  return `
+    <button type="button" data-mod-id="${escapeHTML(m.id)}"
+            class="moduleCard text-left rounded-xl border-2 p-4 transition-all ${borderCls}">
+      <div class="flex items-start justify-between gap-2">
+        <div class="w-9 h-9 rounded-lg ${course ? "" : badgeColor} flex items-center justify-center shrink-0" ${iconStyle}>
+          <i class="fa-solid ${escapeHTML(icon)}"></i>
+        </div>
+        <div class="flex flex-col items-end gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeColor}">${escapeHTML(isPrak ? t("typePrak") : t("typeCbt"))}</span>
+          ${upcomingBadge}
+        </div>
+      </div>
+      <h4 class="font-display font-bold text-sm text-slate-800 dark:text-slate-100 mt-3 line-clamp-1">${escapeHTML(m.title)}</h4>
+      <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">${escapeHTML(m.description || t("moduleDefaultDesc"))}</p>
+      <div class="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+        <span><i class="fa-solid fa-list-check mr-1 text-brand-500"></i> ${escapeHTML(t("moduleCount", { n: m.questionCount || 0 }))}</span>
+        ${footRight}
+      </div>
+    </button>`;
 }
 
 function renderModulesGrid() {
@@ -314,61 +490,38 @@ function renderModulesGrid() {
     grid.innerHTML = `
       <div class="col-span-full rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-6 text-center">
         <i class="fa-solid fa-folder-open text-3xl text-slate-400 mb-2"></i>
-        <p class="font-display font-bold text-base">Belum Ada Modul Soal di Database</p>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-3">
-          ${isAdmin ? "Silakan buka halaman Admin untuk membuat modul dan mengunggah soal pertama Anda." : "Bank soal sedang disiapkan oleh Admin."}
-        </p>
+        <p class="font-display font-bold text-base">${escapeHTML(t("modulesEmptyTitle"))}</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-3">${escapeHTML(isAdmin ? t("modulesEmptyAdmin") : t("modulesEmptyUser"))}</p>
         <a href="admin.html" class="adminOnlyLink ${isAdmin ? "" : "hidden"} inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition">
-          <i class="fa-solid fa-plus"></i> Buka Halaman Admin Importer
+          <i class="fa-solid fa-plus"></i> Panel Pengelola
         </a>
       </div>`;
     return;
   }
 
-  grid.innerHTML = STATE.modules
-    .map(m => {
-      const isPrak = m.type === "praktikum";
-      const active = STATE.selectedModuleId === m.id;
-      const badgeColor = isPrak
-        ? "bg-medi-100 dark:bg-medi-900/40 text-medi-700 dark:text-medi-300"
-        : "bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300";
-      const upcoming = m.status === "upcoming";
-      const locked = isModuleLocked(m);
-      const borderCls = locked
-        ? "border-dashed border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-900/10 opacity-80 cursor-not-allowed"
-        : active
-          ? "border-brand-500 bg-brand-50/70 dark:bg-brand-900/20 ring-2 ring-brand-500/30"
-          : "border-slate-200 dark:border-slate-700 hover:border-brand-400 bg-white dark:bg-slate-800/40";
-      const upcomingBadge = upcoming
-        ? `<span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"><i class="fa-solid fa-hourglass-half mr-1"></i>Akan Datang</span>`
-        : "";
-      const footRight = locked
-        ? `<span class="text-amber-600 dark:text-amber-400"><i class="fa-solid fa-lock mr-1"></i>Segera hadir</span>`
-        : upcoming
-          ? `<span class="text-amber-600 dark:text-amber-400">${active ? "Terpilih ✓" : "Uji coba admin →"}</span>`
-          : `<span class="text-brand-600 dark:text-brand-400">${active ? "Terpilih ✓" : "Pilih →"}</span>`;
-
-      return `
-        <button type="button" data-mod-id="${escapeHTML(m.id)}"
-                class="moduleCard text-left rounded-xl border-2 p-4 transition-all ${borderCls}">
-          <div class="flex items-start justify-between gap-2">
-            <div class="w-9 h-9 rounded-lg ${badgeColor} flex items-center justify-center shrink-0">
-              <i class="fa-solid ${isPrak ? "fa-microscope" : "fa-stethoscope"}"></i>
-            </div>
-            <div class="flex flex-col items-end gap-1">
-              <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeColor}">${isPrak ? "Praktikum" : "CBT"}</span>
-              ${upcomingBadge}
-            </div>
-          </div>
-          <h4 class="font-display font-bold text-sm text-slate-800 dark:text-slate-100 mt-3 line-clamp-1">${escapeHTML(m.title)}</h4>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">${escapeHTML(m.description || "Bank soal terintegrasi")}</p>
-          <div class="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            <span><i class="fa-solid fa-list-check mr-1 text-brand-500"></i> ${m.questionCount || 0} Soal</span>
-            ${footRight}
-          </div>
-        </button>`;
-    })
-    .join("");
+  // Dikelompokkan per mata kuliah bila CMS punya daftar mata kuliah dan ada modul yang ditautkan
+  const courses = STATE.cms.courses;
+  const hasGroups = courses.length > 0 && STATE.modules.some(m => courses.some(c => c.id === m.courseId));
+  if (!hasGroups) {
+    grid.className = "grid sm:grid-cols-2 gap-3";
+    grid.innerHTML = STATE.modules.map(moduleCard).join("");
+  } else {
+    grid.className = "space-y-4";
+    const sections = courses
+      .map(c => ({ c, mods: STATE.modules.filter(m => m.courseId === c.id) }))
+      .filter(x => x.mods.length);
+    const rest = STATE.modules.filter(m => !courses.some(c => c.id === m.courseId));
+    if (rest.length) sections.push({ c: { name: t("groupOther"), icon: "fa-folder", color: "#64748b" }, mods: rest });
+    grid.innerHTML = sections
+      .map(
+        ({ c, mods }) => `
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-wider mb-2 flex items-center gap-1.5" style="color:${c.color}"><i class="fa-solid ${escapeHTML(c.icon)}"></i> ${escapeHTML(c.name)}</p>
+          <div class="grid sm:grid-cols-2 gap-3">${mods.map(moduleCard).join("")}</div>
+        </div>`
+      )
+      .join("");
+  }
 
   grid.querySelectorAll(".moduleCard").forEach(btn => {
     btn.addEventListener("click", () => selectModule(btn.dataset.modId));
@@ -385,13 +538,20 @@ function renderModulesGrid() {
   }
 }
 
-// Soal disimpan di IndexedDB per modul; dipakai ulang selama versi modul tidak berubah (hemat pembacaan Firestore)
+// Soal disimpan di IndexedDB per modul; dipakai ulang selama versi modul tidak berubah.
+// Sumber: bundel (1–3 pembacaan) → jalur lama per-soal bila bundel belum diterbitkan.
 async function loadQuestionsCached(mod) {
   const key = `questions:${mod.id}`;
   const cached = await cacheGet(key);
   if (isCacheFresh(cached, mod)) return cached.questions;
-  const questions = await window.IrisDB.fetchQuestionsByModule(mod.id);
-  cacheSet(key, { version: mod.version ?? null, savedAt: Date.now(), questions });
+  let version = mod.version ?? null;
+  let questions = null;
+  try {
+    const b = await window.IrisDB.fetchBundle(mod);
+    if (b) { questions = b.questions; version = b.version ?? version; }
+  } catch (e) { console.warn("Bundel gagal dibaca, memakai jalur lama:", e); }
+  if (!questions) questions = await window.IrisDB.fetchQuestionsByModule(mod.id);
+  cacheSet(key, { version, savedAt: Date.now(), questions });
   return questions;
 }
 
@@ -403,41 +563,32 @@ async function selectModule(moduleId) {
   }
   const token = ++selectToken;
   STATE.selectedModuleId = moduleId;
-  STATE.selectedModule = STATE.modules.find(m => m.id === moduleId) || null;
+  STATE.selectedModule = target || null;
   renderModulesGrid(); // perbarui highlight kartu terpilih
 
   const box = $("topicFilterBox");
-  $("topicHint").textContent = "Memuat daftar topik...";
-  box.innerHTML = `<div class="py-4 text-center text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Mengambil soal...</div>`;
+  $("topicHint").textContent = t("loadingTopics");
+  box.innerHTML = `<div class="py-4 text-center text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i> ${escapeHTML(t("loadingQuestions"))}</div>`;
 
   try {
-    // Cek versi terbaru modul ini (hanya 1 pembacaan). Bila ada perbaikan, soal diambil ulang otomatis.
-    try {
-      const fresh = await window.IrisDB.fetchModule(moduleId);
-      if (fresh && ["active", "upcoming"].includes(fresh.status || "active")) {
-        const i = STATE.modules.findIndex(m => m.id === moduleId);
-        if (i >= 0) STATE.modules[i] = { ...STATE.modules[i], ...fresh };
-        STATE.selectedModule = STATE.modules[i] || STATE.selectedModule;
-      }
-    } catch (e) { /* offline: pakai data yang ada */ }
     const questions = await loadQuestionsCached(STATE.selectedModule);
     if (token !== selectToken) return; // user keburu pindah modul
     STATE.allQuestions = questions;
 
     const topicMap = new Map();
     questions.filter(q => !q.archived).forEach(q => {
-      const t = (q.topic || "Umum").trim();
-      topicMap.set(t, (topicMap.get(t) || 0) + 1);
+      const tp = (q.topic || "Umum").trim();
+      topicMap.set(tp, (topicMap.get(tp) || 0) + 1);
     });
 
     STATE.selectedTopics = new Set(topicMap.keys());
-    $("topicHint").textContent = `${topicMap.size} topik ditemukan pada modul ini`;
+    $("topicHint").textContent = t("topicsFound", { n: topicMap.size });
 
     if (topicMap.size === 0) {
-      box.innerHTML = `<p class="text-xs text-slate-400 italic py-2">Belum ada soal di modul ini.</p>`;
+      box.innerHTML = `<p class="text-xs text-slate-400 italic py-2">${escapeHTML(t("noQuestions"))}</p>`;
     } else {
       const tOrder = Array.isArray(STATE.selectedModule?.topicOrder) ? STATE.selectedModule.topicOrder : [];
-      const rank = t => { const i = tOrder.indexOf(t); return i < 0 ? 9999 : i; };
+      const rank = tp => { const i = tOrder.indexOf(tp); return i < 0 ? 9999 : i; };
       box.innerHTML = Array.from(topicMap.entries())
         .sort((a, b) => rank(a[0]) - rank(b[0])) // topik tanpa pengaturan tetap di belakang, urutan semula
         .map(
@@ -480,47 +631,35 @@ function filteredQuestions() {
 
 function updateSelectedCount() {
   $("selectedCount").textContent = filteredQuestions().length;
-  $("selectedCountLabel").textContent = `dari ${STATE.allQuestions.filter(q => !q.archived).length} soal tersedia`;
+  $("selectedCountLabel").textContent = t("selectedOf", { n: STATE.allQuestions.filter(q => !q.archived).length });
 }
 
 /* =========================================================
    PENGATURAN SESI & DAFTAR SESI TERSIMPAN
    ========================================================= */
-function segClass(kind, active, color = "brand") {
-  const base = `${kind} opt-btn rounded-xl border-2 py-2 px-2 text-xs font-bold flex items-center justify-center gap-1`;
-  if (!active) return `${base} border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300`;
-  return color === "emerald"
-    ? `${base} border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300`
-    : `${base} border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300`;
-}
-
-function syncSettingButtons() {
-  document.querySelectorAll(".modeBtn").forEach(b => (b.className = segClass("modeBtn", b.dataset.mode === STATE.mode)));
-  document
-    .querySelectorAll(".gamifBtn")
-    .forEach(b => (b.className = segClass("gamifBtn", (b.dataset.gamif === "on") === STATE.gamification, "emerald")));
-  document.querySelectorAll(".orderBtn").forEach(b => (b.className = segClass("orderBtn", b.dataset.order === STATE.order)));
-}
-
 function initCoverControls() {
-  document.querySelectorAll(".modeBtn").forEach(btn =>
-    btn.addEventListener("click", () => {
-      STATE.mode = btn.dataset.mode;
-      syncSettingButtons();
-    })
-  );
-  document.querySelectorAll(".gamifBtn").forEach(btn =>
-    btn.addEventListener("click", () => {
-      STATE.gamification = btn.dataset.gamif === "on";
-      syncSettingButtons();
-    })
-  );
-  document.querySelectorAll(".orderBtn").forEach(btn =>
-    btn.addEventListener("click", () => {
-      STATE.order = btn.dataset.order;
-      syncSettingButtons();
-    })
-  );
+  // tombol dirender ulang dari CMS, jadi pakai delegasi klik
+  $("modeBtns")?.addEventListener("click", e => {
+    const b = e.target.closest("[data-mode]");
+    if (!b) return;
+    STATE.mode = b.dataset.mode;
+    STATE.touched.mode = true;
+    renderSessionControls();
+  });
+  $("gamifBtns")?.addEventListener("click", e => {
+    const b = e.target.closest("[data-gamif]");
+    if (!b) return;
+    STATE.gamification = b.dataset.gamif === "on";
+    STATE.touched.gamif = true;
+    renderSessionControls();
+  });
+  $("orderBtns")?.addEventListener("click", e => {
+    const b = e.target.closest("[data-order]");
+    if (!b) return;
+    STATE.order = b.dataset.order;
+    STATE.touched.order = true;
+    renderSessionControls();
+  });
 
   $("selectAllTopics")?.addEventListener("click", () => {
     document.querySelectorAll(".topicCheckbox").forEach(cb => {
@@ -616,6 +755,10 @@ async function persistCurrentSession() {
 async function renderSavedSessionsList() {
   const wrap = $("resumeSessionsWrap");
   if (!wrap) return;
+  if (!feat("resumeSessions")) {
+    wrap.classList.add("hidden");
+    return;
+  }
 
   let sessions = Object.values(getLocalSessions());
 
@@ -660,7 +803,7 @@ async function renderSavedSessionsList() {
             <span class="truncate">${escapeHTML(s.moduleTitle)}</span>
             <span class="ml-2 shrink-0">${done ? (typeof s.scorePct === "number" ? s.scorePct + "%" : "Selesai") : (s.answeredCount || 0) + "/" + (s.totalCount || 0)}</span>
           </div>
-          <p class="text-[10px] ${sub} mt-0.5">Mode ${s.mode === "exam" ? "Ujian" : "Instan"} • ${done ? `Selesai ${fmt(s.finishedAt)} • ${s.answeredCount || 0}/${s.totalCount || 0} dijawab • Klik untuk lihat hasil` : "Klik untuk lanjutkan"}</p>
+          <p class="text-[10px] ${sub} mt-0.5">Mode ${escapeHTML(modeLabel(s.mode))} • ${done ? `Selesai ${fmt(s.finishedAt)} • ${s.answeredCount || 0}/${s.totalCount || 0} dijawab • Klik untuk lihat hasil` : "Klik untuk lanjutkan"}</p>
         </button>
         <button type="button" data-del-sess="${escapeHTML(s.sessionId)}" title="Hapus"
                 class="delSessBtn w-9 h-11 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-rose-100 hover:text-rose-600 text-slate-500 flex items-center justify-center transition shrink-0">
@@ -672,8 +815,8 @@ async function renderSavedSessionsList() {
 
   wrap.classList.remove("hidden");
   wrap.innerHTML =
-    (activeSess.length ? head("fa-clock-rotate-left", "Lanjutkan Sesi Tersimpan") + activeSess.map(row).join("") : "") +
-    (historySess.length ? head("fa-list-check", "Riwayat Pengerjaan") + historySess.map(row).join("") : "");
+    (activeSess.length ? head("fa-clock-rotate-left", escapeHTML(t("resumeTitle"))) + activeSess.map(row).join("") : "") +
+    (historySess.length ? head("fa-list-check", escapeHTML(t("historyTitle"))) + historySess.map(row).join("") : "");
 
   wrap.querySelectorAll(".resumeBtn").forEach(btn =>
     btn.addEventListener("click", () => {
@@ -702,6 +845,7 @@ async function resumeSavedSession(sess, opts = {}) {
     if (STATE.selectedModuleId !== sess.moduleId || STATE.allQuestions.length === 0) {
       await selectModule(sess.moduleId);
     }
+    await syncLatestQuestions({ quiet: true }); // pastikan soal paling baru, walau modul sudah terpilih
     const qMap = new Map(STATE.allQuestions.map(q => [q.id, q]));
     const orderedQs = (sess.questionIds || []).map(id => qMap.get(id)).filter(Boolean);
     if (orderedQs.length === 0) {
@@ -710,17 +854,17 @@ async function resumeSavedSession(sess, opts = {}) {
     }
 
     STATE.activeSessionId = sess.sessionId;
-    STATE.mode = sess.mode || "instant";
+    STATE.mode = STATE.cms.session.modes.some(m => m.id === sess.mode) ? sess.mode : STATE.cms.session.defaultMode;
     STATE.gamification = sess.gamification !== false;
     STATE.order = sess.order || "seq";
     STATE.quizQuestions = orderedQs;
     STATE.idx = Math.min(sess.idx || 0, orderedQs.length - 1);
     STATE.answers = sess.answers || {};
     STATE.bookmarks = new Set(sess.bookmarks || []);
-    STATE.energy = typeof sess.energy === "number" ? sess.energy : 100;
+    STATE.energy = typeof sess.energy === "number" ? sess.energy : G().maxEnergy;
     STATE.streak = sess.streak || 0;
     STATE.maxStreak = sess.maxStreak || 0;
-    STATE.timerSec = typeof sess.timerSec === "number" ? sess.timerSec : orderedQs.length * 60;
+    STATE.timerSec = typeof sess.timerSec === "number" ? sess.timerSec : orderedQs.length * STATE.cms.session.secondsPerQuestion;
 
     STATE.sessionMeta = sess.finished
       ? { finished: true, finishedAt: sess.finishedAt, scorePct: sess.scorePct, correct: sess.correct, wrong: sess.wrong, skip: sess.skip, gameOver: !!sess.gameOver }
@@ -758,11 +902,11 @@ function startNewSession(questions) {
   STATE.idx = 0;
   STATE.answers = {};
   STATE.bookmarks = new Set();
-  STATE.energy = 100;
+  STATE.energy = G().maxEnergy;
   STATE.gameOver = false;
   STATE.streak = 0;
   STATE.maxStreak = 0;
-  STATE.timerSec = STATE.quizQuestions.length * 60;
+  STATE.timerSec = STATE.quizQuestions.length * STATE.cms.session.secondsPerQuestion;
   launchQuizUI();
 }
 
@@ -863,7 +1007,8 @@ function renderQuestion() {
   // Hint (disembunyikan di mode ujian)
   $("hintPanel").classList.add("hidden");
   const hintText = String(q.hint || "").trim();
-  $("hintBtn").classList.toggle("hidden", !hintText || STATE.mode === "exam");
+  $("hintBtn").classList.toggle("hidden", !hintText || STATE.mode === "exam" || !feat("hints"));
+  $("hintCostBadge").textContent = isGamifOn() && G().hintCost > 0 ? ` (−${G().hintCost})` : "";
   $("hintText").textContent = hintText;
 
   renderEngine();
@@ -872,8 +1017,8 @@ function renderQuestion() {
   $("nextBtn").disabled = STATE.idx === STATE.quizQuestions.length - 1;
   $("submitBtn").disabled = submitted;
   $("submitBtn").innerHTML = submitted
-    ? `<i class="fa-solid fa-check"></i> Sudah Dijawab`
-    : `<i class="fa-solid fa-paper-plane"></i> Submit Jawaban`;
+    ? `<i class="fa-solid fa-check"></i> ${escapeHTML(t("answeredBtn"))}`
+    : `<i class="fa-solid fa-paper-plane"></i> ${escapeHTML(t("submitBtn"))}`;
 
   const explainBox = $("instantExplain");
   if (submitted && STATE.mode === "instant") {
@@ -926,13 +1071,13 @@ function handleSubmitCurrentQuestion() {
     if (evalResult.status === "correct") {
       STATE.streak++;
       STATE.maxStreak = Math.max(STATE.maxStreak, STATE.streak);
-      if (STATE.streak % 5 === 0) {
-        STATE.energy = Math.min(100, STATE.energy + 10);
+      if (G().streakBonus > 0 && STATE.streak % G().streakSize === 0) {
+        STATE.energy = Math.min(G().maxEnergy, STATE.energy + G().streakBonus);
         triggerEnergyPop();
       }
     } else {
       STATE.streak = 0;
-      STATE.energy = Math.max(0, STATE.energy - (evalResult.status === "partial" ? 5 : 10));
+      STATE.energy = Math.max(0, STATE.energy - (evalResult.status === "partial" ? G().partialPenalty : G().wrongPenalty));
     }
   }
 
@@ -1019,8 +1164,9 @@ function updateStatsAndPalette() {
   $("answeredBadge").textContent = `${answeredCount}/${total}`;
 
   $("energyText").textContent = STATE.energy;
-  $("energyBar").style.width = `${STATE.energy}%`;
-  $("energyBar").className = `energy-bar h-full ${STATE.energy > 50 ? "bg-emerald-500" : STATE.energy > 25 ? "bg-amber-500" : "bg-rose-500"}`;
+  const ePct = Math.max(0, Math.min(100, (STATE.energy / G().maxEnergy) * 100));
+  $("energyBar").style.width = `${ePct}%`;
+  $("energyBar").className = `energy-bar h-full ${ePct > 50 ? "bg-emerald-500" : ePct > 25 ? "bg-amber-500" : "bg-rose-500"}`;
 
   const legend = $("paletteLegend");
   if (legend) {
@@ -1091,7 +1237,7 @@ function initQuizControls() {
     if (panel.classList.contains("hidden")) {
       panel.classList.remove("hidden");
       if (isGamifOn() && !STATE.answers[q.id]?.hintUsed) {
-        STATE.energy = Math.max(0, STATE.energy - 5);
+        STATE.energy = Math.max(0, STATE.energy - G().hintCost);
         STATE.answers[q.id] = { ...(STATE.answers[q.id] || {}), hintUsed: true };
         updateStatsAndPalette();
         checkGameOver();
@@ -1194,19 +1340,12 @@ async function finishQuiz(opts = {}) {
   $("ringProgress").style.strokeDashoffset = circumference - (finalPct / 100) * circumference;
 
   const badge = $("passBadge");
-  if (finalPct >= 80) {
-    badge.className = "mt-4 px-5 py-2 rounded-full font-display font-bold text-sm shadow bg-emerald-100 text-emerald-700";
-    badge.textContent = "Sangat Memuaskan (Grade A)";
-  } else if (finalPct >= 65) {
-    badge.className = "mt-4 px-5 py-2 rounded-full font-display font-bold text-sm shadow bg-amber-100 text-amber-700";
-    badge.textContent = "Lulus — Tingkatkan Lagi";
-  } else {
-    badge.className = "mt-4 px-5 py-2 rounded-full font-display font-bold text-sm shadow bg-rose-100 text-rose-700";
-    badge.textContent = "Perlu Pengulangan Materi";
-  }
+  const tier = tierFor(STATE.cms, finalPct);
+  badge.className = `mt-4 px-5 py-2 rounded-full font-display font-bold text-sm shadow ${TONE_CLASS[tier.tone] || TONE_CLASS.slate}`;
+  badge.textContent = tier.label;
 
   $("gameOverBanner")?.classList.toggle("hidden", !STATE.gameOver);
-  if ($("resultKicker")) $("resultKicker").textContent = STATE.gameOver ? "Game Over" : "Evaluasi Selesai";
+  if ($("resultKicker")) $("resultKicker").textContent = STATE.gameOver ? t("gameOverKicker") : t("resultKicker");
 
   $("statCorrect").textContent = correct;
   $("statWrong").textContent = wrong;
@@ -1453,7 +1592,12 @@ function openReportModal(preset) {
   $("reportQuestionId").value = q.id;
   $("reportQuestionPreview").textContent = getQuestionText(q) || "(Soal Bergambar)";
   $("reportDesc").value = "";
-  if (preset) $("reportType").value = preset;
+  if (preset) {
+    // kategori dari CMS bisa berbeda tulisan: cocokkan lewat kata pertama (mis. "Gambar")
+    const word = String(preset).toLowerCase().split(/\s+/)[0];
+    const hit = [...$("reportType").options].find(o => o.value.toLowerCase().includes(word));
+    if (hit) $("reportType").value = hit.value;
+  }
   openModal("reportModal");
 }
 
@@ -1497,8 +1641,31 @@ function initModals() {
 /* =========================================================
    BOOTSTRAP
    ========================================================= */
+/* ---------- Pratinjau langsung dari Panel → Tampilan (iframe ?preview=1) ---------- */
+function initPreviewBridge() {
+  if (!new URLSearchParams(location.search).has("preview")) return;
+  document.documentElement.classList.add("is-preview");
+  window.addEventListener("message", e => {
+    if (e.origin !== location.origin || !e.data || e.data.type !== "iris-cms") return;
+    STATE.previewLock = true;
+    applyCms(mergeCms(e.data.cms));
+    const bar = $("announcementBar");
+    const ann = e.data.announcement;
+    if (bar && ann) {
+      bar.classList.toggle("hidden", !(ann.enabled && ann.text));
+      bar.innerHTML = mdLite(ann.text || "");
+    }
+  });
+  window.parent?.postMessage({ type: "iris-preview-ready" }, location.origin);
+}
+
 function boot() {
+  // Terapkan konfigurasi CMS terakhir dari cache perangkat agar tampilan langsung benar (tanpa menunggu Firestore)
+  const cached = window.IrisTheme?.readCache();
+  if (cached?.cms) STATE.cms = mergeCms(cached.cms);
   initTheme();
+  applyCms(STATE.cms);
+  initPreviewBridge();
   initGlobalHandlers();
   initAuth();
   initCoverControls();
@@ -1515,23 +1682,79 @@ function boot() {
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
 else boot();
 
-/* ---------- Pemberitahuan pembaruan soal (tidak mengubah kuis yang sedang berjalan) ---------- */
-(function watchQuestionUpdates() {
-  let busy = false;
-  async function check() {
-    const id = STATE.selectedModuleId;
-    if (busy || !id || !STATE.quizQuestions?.length || document.hidden) return;
-    busy = true;
-    try {
-      const fresh = await window.IrisDB.fetchModule(id);
-      const cur = STATE.selectedModule?.version ?? null;
-      if (fresh && fresh.version != null && cur != null && fresh.version !== cur && STATE._notifiedVersion !== fresh.version) {
-        STATE._notifiedVersion = fresh.version;
-        showToast("Ada pembaruan soal. Kuis ini tetap memakai soal lama; selesai dulu, lalu pilih modul lagi untuk memakai versi terbaru.", "warn");
-      }
-    } catch (e) { /* offline: abaikan */ }
-    busy = false;
+/* ---------- Sinkron soal terbaru (otomatis, tanpa menunggu paket selesai) ----------
+   Bila admin mengedit soal (versi modul naik), soal yang sedang dikerjakan ikut diperbarui:
+   - saat tab kembali aktif, saat jaringan kembali, dan tiap 2 menit selama kuis berjalan
+   - jawaban yang sudah ada dipertahankan; soal yang sudah dijawab dinilai ulang dengan kunci terbaru
+   - riwayat paket yang sudah selesai tidak diubah */
+let _syncBusy = false;
+async function syncLatestQuestions({ force = false, quiet = false } = {}) {
+  const id = STATE.selectedModuleId;
+  if (_syncBusy || !id) return false;
+  _syncBusy = true;
+  try {
+    // 1 pembacaan dokumen publik (katalog + CMS). Jalur lama: baca dokumen modulnya.
+    const pub = (await window.IrisDB.getPublicSettings()) || {};
+    if (pub.cms && pub.cmsAtMs !== STATE.publicSettings?.cmsAtMs) {
+      STATE.publicSettings = { ...STATE.publicSettings, ...pub };
+      applyPublicSettings();
+    }
+    const fresh = Array.isArray(pub.catalog) ? pub.catalog.find(m => m.id === id) : await window.IrisDB.fetchModule(id);
+    if (!fresh) return false;
+    const cur = STATE.selectedModule?.version ?? null;
+    if (!force && fresh.version != null && cur != null && fresh.version === cur) return false;
+
+    const questions = await loadQuestionsCached({ ...STATE.selectedModule, ...fresh });
+    const mi = STATE.modules.findIndex(m => m.id === id);
+    if (mi >= 0) STATE.modules[mi] = { ...STATE.modules[mi], ...fresh };
+    STATE.selectedModule = STATE.modules[mi] || { ...STATE.selectedModule, ...fresh };
+    STATE.allQuestions = questions;
+
+    // kuis yang sedang berjalan (bukan hasil/riwayat selesai) ikut diperbarui
+    if (!STATE.quizQuestions?.length || STATE.sessionMeta?.finished) return true;
+    const latest = new Map(questions.map(q => [q.id, q]));
+    const curId = currentQ()?.id;
+    const changedIds = [];
+    STATE.quizQuestions = STATE.quizQuestions.map(old => {
+      const nu = latest.get(old.id);
+      if (!nu) return old; // soal dihapus admin: tampilan lama dipertahankan
+      if (JSON.stringify(nu) !== JSON.stringify(old)) changedIds.push(old.id);
+      return nu;
+    });
+    if (changedIds.length) {
+      changedIds.forEach(qid => {
+        const a = STATE.answers[qid];
+        if (!a || !a.submitted) return;
+        const q = latest.get(qid);
+        try {
+          const r = isPrakQ(q) ? evaluatePraktikum(q, a.inputs || []) : evaluateCBT(q, a.selected || []);
+          STATE.answers[qid] = { ...a, status: r.status, score: r.score, slotResults: r.slotResults || null };
+        } catch (e) { /* biarkan penilaian lama */ }
+      });
+      renderQuestion();
+      persistCurrentSession();
+      if (!quiet) showToast(`Soal diperbarui otomatis (${changedIds.length} soal berubah).`, "success");
+    }
+    return true;
+  } catch (e) {
+    return false; // offline: abaikan
+  } finally {
+    _syncBusy = false;
   }
-  setInterval(check, 5 * 60 * 1000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+}
+window.syncLatestQuestions = syncLatestQuestions;
+
+(function watchQuestionUpdates() {
+  let last = 0; // pindah-pindah tab tidak boleh memicu pembacaan Firestore berulang
+  const check = () => {
+    if (document.hidden || !STATE.quizQuestions?.length || Date.now() - last < 60 * 1000) return;
+    last = Date.now();
+    syncLatestQuestions();
+  };
+  // jeda cek diambil dari CMS (Fitur → "Cek perbaikan soal tiap N menit"); dibaca ulang tiap putaran
+  const loop = () => { check(); setTimeout(loop, Math.max(1, STATE.cms.features.syncMinutes) * 60 * 1000); };
+  setTimeout(loop, Math.max(1, STATE.cms.features.syncMinutes) * 60 * 1000);
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("focus", check);
+window.addEventListener("online", check);
 })();

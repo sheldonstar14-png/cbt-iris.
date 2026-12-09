@@ -6,6 +6,9 @@ Situs latihan soal berbasis HTML/JS murni + Firebase (Auth Google, Firestore) + 
 ## Struktur
 | File | Fungsi |
 |---|---|
+| `js/cms.js`, `js/theme.js`, `js/admin-cms.js` | **CMS**: bawaan + penggabungan konfigurasi, tema (CSS variabel), editor di Panel |
+| `js/bundle.js` | Katalog & bundel soal (hemat pembacaan Firestore) |
+| `css/admin.css` | Desain Panel Pengelola |
 | `js/site-config.js` | **Satu-satunya file konfigurasi**: Firebase, Cloudinary, nama situs bawaan |
 | `index.html`, `js/app.js` | Halaman latihan untuk pengguna |
 | `admin.html`, `js/admin.js` | Panel Pengelola (owner / admin / kontributor) |
@@ -69,6 +72,16 @@ Tombol **Cek Format** menampilkan galat/peringatan per nomor baris sebelum disim
 
 Laporan pada soal yang sama digabung dalam satu email. Laporan lama (sebelum fitur ini) tidak ikut dikirim.
 
+## 6b. CMS: semua tampilan & teks dari Panel
+Menu **Identitas & tampilan**, **Mata kuliah**, dan **Sesi & fitur** mengedit `settings/public.cms`:
+- Identitas (nama, logo, ikon tab, pesan sampul, footer), tema (dua warna + font + sudut + mode awal), **semua teks antarmuka**, kotak panduan, tautan, pengumuman.
+- Kelompok mata kuliah, mode pembahasan & urutan soal, angka gamifikasi, tingkat hasil (Grade A dst.), fitur yang bisa dimatikan, kategori pengaduan, interval cek perbaikan soal.
+- Pratinjau langsung (HP/desktop) di sisi kanan; tombol **Simpan** menulis sekali. Bila belum ada CMS tersimpan, situs tampil persis seperti bawaan.
+
+## 6c. Hemat pembacaan Firestore
+Ringkasan modul disimpan di `settings/public.catalog` dan soal tiap modul dibundel di `bundles/{modul}__{n}`. Beranda ≈ 1–2 pembacaan, memilih modul ≈ 1–3 (di-cache di perangkat per versi), bukan satu per soal. Panel menerbitkan ulang katalog/bundel otomatis ±3 detik setelah ada perubahan soal (lihat chip "Terbit" di pojok atas). **Deploy `firestore.rules` terbaru** (ada aturan `bundles`) lalu buka Panel sekali agar bundel pertama terbit. Tanpa bundel, situs memakai jalur lama (per soal) sebagai cadangan.
+Mode Cheatsheet sudah dihapus.
+
 ## 7. Perawatan
 - **Arsipkan modul** semester lama (Panel → Daftar Modul → Status = Diarsipkan): hilang dari pengguna tapi data aman. Hapus hanya bila perlu; **Ekspor** dulu untuk cadangan JSON.
 - Soal yang diarsipkan/diedit menaikkan versi modul, sehingga cache di perangkat pengguna otomatis diperbarui.
@@ -79,5 +92,5 @@ Kunci jawaban dikirim ke browser (cocok untuk latihan, bukan ujian sungguhan). `
 
 ## Tes
 ```bash
-node tests/core.test.mjs && node tests/iris.test.mjs && node tests/apps-script.test.mjs
+node tests/core.test.mjs && node tests/iris.test.mjs && node tests/apps-script.test.mjs && node tests/bundle.test.mjs && node tests/cms.test.mjs
 ```
