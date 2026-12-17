@@ -82,6 +82,13 @@ Menu **Identitas & tampilan**, **Mata kuliah**, dan **Sesi & fitur** mengedit `s
 Ringkasan modul disimpan di `settings/public.catalog` dan soal tiap modul dibundel di `bundles/{modul}__{n}`. Beranda ≈ 1–2 pembacaan, memilih modul ≈ 1–3 (di-cache di perangkat per versi), bukan satu per soal. Panel menerbitkan ulang katalog/bundel otomatis ±3 detik setelah ada perubahan soal (lihat chip "Terbit" di pojok atas). **Deploy `firestore.rules` terbaru** (ada aturan `bundles`) lalu buka Panel sekali agar bundel pertama terbit. Tanpa bundel, situs memakai jalur lama (per soal) sebagai cadangan.
 Mode Cheatsheet sudah dihapus.
 
+## 6d. Dua bahasa (ID / EN) per soal
+Tiap soal boleh punya terjemahan Inggris di objek `en` (`topic, question, options, explanation, mnemonic, note, hint`). Kolom `en` yang kosong otomatis memakai teks Indonesia.
+- **Impor Format Iris**: tambahkan baris berakhiran `EN` di blok soal: `Topik EN:`, `Soal EN:`, `A EN:`…`E EN:`, `Pembahasan EN:`, `Penjelasan A EN:`…, `Mnemonic EN:`, `Catatan EN:`, `Hint EN:`. Kunci jawaban tetap satu (`Kunci:`).
+- **Edit satu soal**: Panel → Kelola Soal → Edit → bagian *English version*.
+- **Pengguna**: tombol **ID | EN** muncul di halaman soal bila sesi punya soal ber-terjemahan; pilihan disimpan di perangkat. Berlaku untuk soal, opsi, pembahasan, mnemonic, catatan, hint, ekspor PDF, dan ekspor soal salah. Teks antarmuka (tombol/judul dari CMS) tetap satu bahasa.
+- Tes: `node tests/lang.test.mjs`.
+
 ## 7. Perawatan
 - **Arsipkan modul** semester lama (Panel → Daftar Modul → Status = Diarsipkan): hilang dari pengguna tapi data aman. Hapus hanya bila perlu; **Ekspor** dulu untuk cadangan JSON.
 - Soal yang diarsipkan/diedit menaikkan versi modul, sehingga cache di perangkat pengguna otomatis diperbarui.
@@ -94,3 +101,14 @@ Kunci jawaban dikirim ke browser (cocok untuk latihan, bukan ujian sungguhan). `
 ```bash
 node tests/core.test.mjs && node tests/iris.test.mjs && node tests/apps-script.test.mjs && node tests/bundle.test.mjs && node tests/cms.test.mjs
 ```
+
+## Mode offline (PWA)
+
+CBT Iris bisa dibuka dan dipakai tanpa internet (atau saat WiFi memblokir domain) setelah **sekali** dibuka lewat jaringan yang normal.
+
+- `sw.js` — service worker: menyimpan halaman, Firebase SDK, Tailwind, font, dan gambar Cloudinary. Firestore/Auth tidak disentuh.
+- `js/offline.js` — cek keterjangkauan server, salinan katalog, antrean statistik, penanda sesi belum terkirim, tombol **Unduh untuk offline**.
+- `manifest.webmanifest` + `assets/icon-*.png` — supaya bisa dipasang ke layar utama (HP: menu browser → *Tambahkan ke layar utama*).
+- Cara pakai: buka situs lewat hotspot → tekan **Unduh untuk offline** → selesai. Jawaban sesi tetap tersimpan di perangkat dan terkirim otomatis begitu server terjangkau.
+- Setiap domain (`cbt-iris.my.id`, `cbt-iris.web.app`) menyimpan datanya sendiri; lakukan langkah di atas pada domain yang akan dibuka di WiFi bermasalah.
+- Bila daftar berkas halaman utama berubah (impor baru), tambahkan ke `SHELL` di `sw.js` dan naikkan `SW_VERSION`. `node tests/offline.test.mjs` memeriksanya.

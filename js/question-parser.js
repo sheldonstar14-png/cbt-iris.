@@ -24,25 +24,103 @@ const str = v => String(v ?? "").trim();
 // ---------------------------------------------------------------------------
 // TEMPLATE & PROMPT AI (untuk tombol "Unduh Template" / "Salin Prompt AI")
 // ---------------------------------------------------------------------------
-export const IRIS_TEMPLATE_TEXT = `---
+// Baris berawalan "#" adalah catatan: diabaikan parser (lihat parseIris).
+const IRIS_TEMPLATE_HEADER = `# =====================================================================
+# TEMPLATE FORMAT IRIS — CBT Iris
+# Baris yang diawali tanda # hanya catatan dan TIDAK ikut dibaca. Boleh dihapus.
+# =====================================================================
+#
+# ATURAN DASAR
+# - Pisahkan setiap soal dengan satu baris berisi tiga tanda hubung: ---
+# - Satu label per baris dengan pola "Label: isi".
+# - Teks panjang (Soal, Pembahasan, Mnemonic, Catatan) boleh lanjut di baris
+#   berikutnya TANPA label.
+# - Wajib untuk soal CBT: Soal, minimal 2 pilihan (A–E), dan Kunci.
+#   Label lain boleh dikosongkan atau dihapus.
+# - Kunci cukup huruf. Bila jawabannya lebih dari satu: Kunci: A, C
+#
+# SUMBER (dipakai untuk filter "Sumber Soal" dan penanda soal berulang di PDF)
+# - Tulis nama sumber yang SAMA untuk semua soal dari sumber yang sama.
+#   Huruf besar/kecil dan akhiran .pdf diabaikan, tetapi kata-katanya harus sama.
+#     Benar : "UAB 1 FARMAKOLOGI 2016-2021" dan "uab 1 farmakologi 2016-2021.pdf"
+#             → dianggap 1 sumber
+#     Salah : "UAB 1 Farmako 2016-2021" dan "UAB 1 FARMAKOLOGI 2016-2021"
+#             → dianggap 2 sumber berbeda
+# - Soal yang sama dari sumber berbeda (mis. keluar lagi di tahun lain) TETAP
+#   diimpor, supaya PDF bisa menandai "Juga muncul di: …".
+#
+# BAHASA INGGRIS (opsional) — tombol ID/EN muncul otomatis di halaman soal
+# - Tambahkan label yang sama diakhiri EN:
+#     Topik EN, Soal EN, A EN … E EN, Pembahasan EN,
+#     Penjelasan A EN … Penjelasan E EN, Mnemonic EN, Catatan EN, Hint EN
+# - Bagian EN yang tidak diisi otomatis memakai teks Indonesia.
+# - Kunci, Sumber, dan Gambar tidak perlu versi EN.
+#
+# SOAL PRAKTIKUM
+# - Tambahkan "Tipe: praktikum", lalu satu baris per kolom isian:
+#     Kolom 1 (Label): jawaban | sinonim | singkatan
+# - Tambahkan [kata kunci] setelah label bila kolom itu dinilai per kata kunci
+#   (cukup salah satu kata yang cocok), bukan harus persis.
+# - Versi EN untuk praktikum: Topik EN, Soal EN, Pembahasan EN, Mnemonic EN,
+#   Catatan EN, Hint EN.
+#
+# GAMBAR PEMBAHASAN (opsional) — tampil di AKHIR pembahasan
+# - Satu baris per gambar, boleh lebih dari satu:
+#     Gambar Pembahasan: https://alamat-gambar.jpg | keterangan singkat
+# - Keterangan (setelah tanda |) boleh dikosongkan. Gambar yang sama dipakai
+#   untuk versi Indonesia dan Inggris.
+# - Cara mendapat alamat gambar: Panel → Modul & Soal → kotak "Unggah gambar",
+#   atau unggah langsung di jendela Edit Soal.
+#
+# DAFTAR SEMUA LABEL
+#   Tipe · Topik · Soal · Gambar · Sumber · A–E · Kunci · Pembahasan
+#   Penjelasan A–E · Gambar Pembahasan · Mnemonic · Catatan · Hint · Kolom N (praktikum)
+#   + versi EN seperti di atas
+# =====================================================================
+`;
+
+const IRIS_TEMPLATE_BODY = `---
 Topik: Farmakologi - Obat OTC
+Sumber: UAB 1 FARMAKOLOGI 2016-2021
 Soal: Pernyataan yang BENAR tentang obat OTC adalah...
 Gambar: https://contoh.com/gambar.png
-Sumber: Kuliah Farmakologi, Blok 3
 A: Dapat dibeli tanpa resep
 B: Tidak dijual bebas di apotek
 C: Bahan aktifnya berbahaya
 D: Mengandung obat daftar O
 E: Boleh dibeli dalam jumlah besar
 Kunci: A
-Pembahasan: OTC adalah obat bebas dan bebas terbatas yang dapat dibeli tanpa resep.
+Pembahasan: OTC (over the counter) adalah obat bebas dan bebas terbatas
+yang dapat dibeli tanpa resep dokter.
 Penjelasan A: BENAR. Sesuai definisi OTC.
 Penjelasan B: SALAH. OTC justru dijual bebas.
-Mnemonic: O.T.C. = Over The Counter
+Penjelasan C: SALAH. Bahan aktif OTC relatif aman bila dipakai sesuai aturan.
+Penjelasan D: SALAH. Daftar O adalah golongan narkotika, bukan OTC.
+Penjelasan E: SALAH. Tetap ada batas jumlah dan aturan pakai.
+Gambar Pembahasan: https://contoh.com/logo-obat-bebas.png | Logo obat bebas (hijau) dan bebas terbatas (biru)
+Mnemonic: O.T.C. = Over The Counter (dibeli langsung di meja apotek)
 Catatan: Obat bebas bertanda lingkaran hijau, bebas terbatas lingkaran biru.
 Hint: Ingat logo lingkaran pada kemasan
+Topik EN: Pharmacology - OTC Drugs
+Soal EN: The CORRECT statement about OTC drugs is...
+A EN: Can be bought without a prescription
+B EN: Not sold freely in pharmacies
+C EN: Its active ingredients are dangerous
+D EN: Contains List O drugs
+E EN: May be bought in large amounts
+Pembahasan EN: OTC (over the counter) drugs are free and limited-free drugs
+that can be bought without a doctor's prescription.
+Penjelasan A EN: CORRECT. Matches the definition of OTC.
+Penjelasan B EN: WRONG. OTC drugs are sold freely.
+Penjelasan C EN: WRONG. OTC active ingredients are relatively safe when used as directed.
+Penjelasan D EN: WRONG. List O is the narcotics group, not OTC.
+Penjelasan E EN: WRONG. There are still limits on quantity and use.
+Mnemonic EN: O.T.C. = Over The Counter (bought straight at the pharmacy counter)
+Catatan EN: Free drugs carry a green circle; limited-free drugs a blue circle.
+Hint EN: Remember the circle logo on the packaging
 ---
 Topik: Farmakologi - Antihipertensi
+Sumber: Compile Neuron 2024
 Soal: Pilih DUA obat yang aman untuk hipertensi pada kehamilan
 A: Metildopa
 B: Captopril
@@ -50,29 +128,41 @@ C: Nifedipin
 D: Losartan
 E: Lisinopril
 Kunci: A, C
-Pembahasan: ACE inhibitor dan ARB dikontraindikasikan pada kehamilan.
+Pembahasan: ACE inhibitor (captopril, lisinopril) dan ARB (losartan)
+dikontraindikasikan pada kehamilan karena fetotoksik.
+Topik EN: Pharmacology - Antihypertensives
+Soal EN: Choose TWO drugs that are safe for hypertension in pregnancy
+Pembahasan EN: ACE inhibitors (captopril, lisinopril) and ARBs (losartan)
+are contraindicated in pregnancy because they are fetotoxic.
 ---
 Tipe: praktikum
 Topik: Parasitologi
+Sumber: Praktikum Parasitologi 2024
 Soal: Identifikasi preparat berikut
 Gambar: https://contoh.com/preparat1.jpg
 Kolom 1 (Spesies): Plasmodium falciparum | P. falciparum
-Kolom 2 (Stadium): Trofozoit cincin | ring
-Kolom 3 (Ciri) [kata kunci]: banana | gametosit
-Pembahasan: Gametosit berbentuk pisang (banana) khas P. falciparum.
+Kolom 2 (Stadium): Gametosit | gametocyte
+Kolom 3 (Ciri) [kata kunci]: pisang | banana | sabit
+Pembahasan: Gametosit berbentuk pisang (banana-shaped) khas P. falciparum.
+Soal EN: Identify the following specimen
+Pembahasan EN: The banana-shaped gametocyte is typical of P. falciparum.
 `;
+
+export const IRIS_TEMPLATE_TEXT = IRIS_TEMPLATE_HEADER + "\n" + IRIS_TEMPLATE_BODY;
 
 export const IRIS_AI_PROMPT = `Ubah materi berikut menjadi soal latihan dengan FORMAT PERSIS di bawah ini.
 Aturan:
 - Pisahkan setiap soal dengan satu baris berisi tiga tanda hubung: ---
 - Satu label per baris dengan pola "Label: isi". Jangan beri penomoran, bullet, atau teks di luar format.
-- Label CBT: Topik, Soal, A, B, C, D, E, Kunci, Pembahasan, Penjelasan A..E (opsional), Mnemonic (opsional), Catatan (opsional), Sumber (opsional).
+- Label CBT: Topik, Sumber, Soal, Gambar (opsional), A, B, C, D, E, Kunci, Pembahasan, Penjelasan A..E (opsional), Gambar Pembahasan (opsional, boleh beberapa baris: "URL | keterangan"), Mnemonic (opsional), Catatan (opsional), Hint (opsional).
 - Kunci hanya huruf. Jika lebih dari satu jawaban benar tulis: Kunci: A, C
+- Sumber: tulis nama sumber yang sama persis untuk semua soal dari sumber yang sama (mis. selalu "UAB 1 FARMAKOLOGI 2016-2021").
+- Terjemahan Inggris (opsional): tambahkan baris berakhiran EN, mis. "Topik EN:", "Soal EN:", "A EN:" … "E EN:", "Pembahasan EN:", "Penjelasan A EN:", "Mnemonic EN:", "Catatan EN:", "Hint EN:". Kunci dan Sumber tidak perlu versi EN.
 - Soal praktikum: tambahkan "Tipe: praktikum" dan baris "Kolom 1 (Label): jawaban1 | sinonim", dst. Tambahkan [kata kunci] setelah label kolom untuk kolom deskripsi.
 - Pembahasan boleh beberapa baris; lanjutkan di baris berikutnya tanpa label.
 
 Contoh:
-${IRIS_TEMPLATE_TEXT.split("---")[1].trim()}
+${IRIS_TEMPLATE_BODY.split("---")[1].trim()}
 `;
 
 // ---------------------------------------------------------------------------
@@ -148,6 +238,30 @@ function buildNote(raw) {
   return parts.join("\n");
 }
 
+// Gambar pembahasan: [{ url, caption }] — tampil di akhir pembahasan.
+// Menerima array string URL, array objek {url|src|imageUrl, caption|keterangan}, atau satu string.
+function normalizeExplImages(raw) {
+  const v = raw.explanationImages ?? raw.gambarPembahasan ?? raw.explanationImage;
+  const arr = Array.isArray(v) ? v : v ? [v] : [];
+  return arr
+    .map(x => (typeof x === "string" ? { url: str(x), caption: "" } : x && typeof x === "object" ? { url: str(x.url || x.src || x.imageUrl), caption: str(x.caption || x.keterangan) } : null))
+    .filter(x => x && x.url)
+    .slice(0, 10);
+}
+
+function normalizeEn(raw) {
+  const e = raw && typeof raw === "object" ? raw : null;
+  if (!e) return null;
+  const options = extractOptions({ options: e.options });
+  const out = {
+    topic: str(e.topic), question: str(e.question), options,
+    explanation: str(e.explanation), mnemonic: str(e.mnemonic), note: str(e.note), hint: str(e.hint)
+  };
+  if (!out.topic && !out.question && !out.explanation && Object.keys(options).length === 0) return null;
+  Object.keys(out).forEach(k => { if (!out[k] || (k === "options" && Object.keys(out[k]).length === 0)) delete out[k]; });
+  return out;
+}
+
 export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic = "Umum", prakPreset = "3col") {
   if (!raw || typeof raw !== "object") return null;
 
@@ -159,6 +273,9 @@ export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic 
   const note = buildNote(raw);
   const source = str(raw.source || raw.sumber);
   const hint = str(raw.hint || raw.petunjuk);
+  const en = normalizeEn(raw.en);
+  const explanationImages = normalizeExplImages(raw);
+  const extra = { ...(en ? { en } : {}), ...(explanationImages.length ? { explanationImages } : {}) };
 
   const hasSlots = Array.isArray(raw.praktikumSlots) || Array.isArray(raw.slots);
   const isPrak =
@@ -172,7 +289,7 @@ export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic 
       slots = slotsFromAnswerString(raw.answer || raw.jawaban || raw.kunci, prakPreset);
     }
     if (!questionText && !imageUrl) return null;
-    return { engineType: "praktikum", topic, question: questionText, imageUrl, praktikumSlots: slots, explanation, mnemonic, note, source, hint };
+    return { engineType: "praktikum", topic, question: questionText, imageUrl, praktikumSlots: slots, explanation, mnemonic, note, source, hint, ...extra };
   }
 
   const options = extractOptions(raw);
@@ -192,7 +309,8 @@ export function normalizeQuestionObject(raw, fallbackType = "cbt", defaultTopic 
     mnemonic,
     note,
     source,
-    hint
+    hint,
+    ...extra
   };
 }
 
@@ -212,6 +330,12 @@ const IRIS_CANON = {
 const IRIS_EXPL_OPT = /^Penjelasan\s*([A-E])\s*[:.)]\s*(.*)$/i;
 const IRIS_KOLOM = /^Kolom\s*(\d+)\s*(?:\(([^)]*)\))?\s*(\[[^\]]*\])?\s*:\s*(.*)$/i;
 const IRIS_LABEL = /^(Tipe|Topik|Topic|Soal|Pertanyaan|Question|Gambar|Image|Sumber|Source|Kunci|Jawaban|Answer|Pembahasan|Explanation|Penjelasan|Mnemonic|Catatan|Buzzword|Pitfall|Hint|Petunjuk)\s*:\s*(.*)$/i;
+// Terjemahan Inggris: "Soal EN:", "A EN:", "Penjelasan A EN:", "Pembahasan EN:", "Topik EN:", "Mnemonic EN:", "Catatan EN:", "Hint EN:"
+const IRIS_EN_LABEL = /^(Topik|Soal|Pembahasan|Mnemonic|Catatan|Hint)\s*\(?EN\)?\s*:\s*(.*)$/i;
+const IRIS_EN_OPT = /^([A-E])\s*\(?EN\)?\s*:\s*(.*)$/i;
+const IRIS_EN_EXPL_OPT = /^Penjelasan\s*([A-E])\s*\(?EN\)?\s*:\s*(.*)$/i;
+const EN_CANON = { topik: "topic", soal: "question", pembahasan: "explanation", mnemonic: "mnemonic", catatan: "note", hint: "hint" };
+const IRIS_EXPL_IMG = /^Gambar\s*Pembahasan\s*\d*\s*:\s*(.*)$/i;
 const IRIS_OPT = /^([A-E])\s*(?::|\.\s|\)\s)\s*(.*)$/i;
 
 export function isIrisFormat(text) {
@@ -222,7 +346,7 @@ export function isIrisFormat(text) {
 function parseIris(text, fallbackType, defaultTopic, prakPreset) {
   const items = [];
   const issues = [];
-  const newBlock = line => ({ line, f: {}, opts: {}, optExpl: {}, kolom: [], last: null, touched: false });
+  const newBlock = line => ({ line, f: {}, opts: {}, optExpl: {}, en: { f: {}, opts: {}, optExpl: {} }, kolom: [], explImgs: [], last: null, touched: false });
   let cur = newBlock(1);
 
   const finalize = () => {
@@ -234,7 +358,17 @@ function parseIris(text, fallbackType, defaultTopic, prakPreset) {
     const optParts = Object.keys(cur.optExpl).sort().map(k => `${k}. ${cur.optExpl[k]}`);
     if (optParts.length) expl.push("Penjelasan tiap opsi:\n" + optParts.join("\n"));
 
+    const en = cur.en;
+    const enExpl = [en.f.explanation || ""];
+    const enParts = Object.keys(en.optExpl).sort().map(k => `${k}. ${en.optExpl[k]}`);
+    if (enParts.length) enExpl.push("Explanation of each option:\n" + enParts.join("\n"));
+    const enObj = {
+      topic: en.f.topic, question: en.f.question, options: en.opts,
+      explanation: enExpl.filter(Boolean).join("\n\n"), mnemonic: en.f.mnemonic, note: en.f.note, hint: en.f.hint
+    };
+
     const raw = {
+      en: enObj,
       topic: f.topic || defaultTopic,
       question: f.question,
       imageUrl: f.imageUrl,
@@ -244,7 +378,8 @@ function parseIris(text, fallbackType, defaultTopic, prakPreset) {
       note: f.note,
       buzzword: f.buzzword,
       pitfall: f.pitfall,
-      explanation: expl.filter(Boolean).join("\n\n")
+      explanation: expl.filter(Boolean).join("\n\n"),
+      explanationImages: cur.explImgs
     };
     if (isPrak) {
       raw.engineType = "praktikum";
@@ -274,10 +409,37 @@ function parseIris(text, fallbackType, defaultTopic, prakPreset) {
     const n = i + 1;
     const line = rawLine.trim();
     if (!line) return;
+    if (line.startsWith("#")) return; // baris catatan (mis. petunjuk di template)
 
     if (/^(-{3,}|={3,})$/.test(line)) return startNew(n + 1);
 
     let m;
+    // "Gambar Pembahasan: URL | keterangan" (boleh ditulis beberapa kali)
+    if ((m = line.match(IRIS_EXPL_IMG))) {
+      cur.touched = true;
+      const [url, ...cap] = m[1].split("|");
+      if (str(url)) cur.explImgs.push({ url: str(url), caption: str(cap.join("|")) });
+      cur.last = { kind: "explimg", idx: cur.explImgs.length - 1 };
+      return;
+    }
+    if ((m = line.match(IRIS_EN_EXPL_OPT))) {
+      cur.touched = true;
+      cur.en.optExpl[m[1].toUpperCase()] = m[2].trim();
+      cur.last = { kind: "enexpl", key: m[1].toUpperCase() };
+      return;
+    }
+    if ((m = line.match(IRIS_EN_LABEL))) {
+      cur.touched = true;
+      const key = EN_CANON[m[1].toLowerCase()];
+      cur.en.f[key] = m[2].trim();
+      cur.last = { kind: "enf", key };
+      return;
+    }
+    if ((m = line.match(IRIS_EN_OPT)) && cur.touched) {
+      cur.en.opts[m[1].toUpperCase()] = m[2].trim();
+      cur.last = { kind: "enopt", key: m[1].toUpperCase() };
+      return;
+    }
     if ((m = line.match(IRIS_EXPL_OPT))) {
       cur.touched = true;
       cur.optExpl[m[1].toUpperCase()] = m[2].trim();
@@ -316,9 +478,13 @@ function parseIris(text, fallbackType, defaultTopic, prakPreset) {
       issues.push({ line: n, level: "warning", message: `Baris diabaikan karena tidak diawali label: "${line.slice(0, 40)}"` });
       return;
     }
-    if (last.kind === "opt") cur.opts[last.key] += " " + line;
+    if (last.kind === "enopt") cur.en.opts[last.key] += " " + line;
+    else if (last.kind === "enexpl") cur.en.optExpl[last.key] += " " + line;
+    else if (last.kind === "enf") cur.en.f[last.key] += (["question", "explanation", "mnemonic", "note"].includes(last.key) ? "\n" : " ") + line;
+    else if (last.kind === "opt") cur.opts[last.key] += " " + line;
     else if (last.kind === "expl") cur.optExpl[last.key] += " " + line;
     else if (last.kind === "kolom") cur.kolom[last.idx].text += " " + line;
+    else if (last.kind === "explimg") { const im = cur.explImgs[last.idx]; im.caption = str(`${im.caption} ${line}`); }
     else {
       const textual = ["question", "explanation", "mnemonic", "note"].includes(last.key);
       cur.f[last.key] += (textual ? "\n" : " ") + line;
@@ -593,14 +759,24 @@ export function validateDraft(q) {
     else if (keys.some(k => !optKeys.includes(k))) errors.push(`Kunci jawaban (${keys.join(", ")}) tidak ada di antara pilihan (${optKeys.join(", ")}).`);
   }
   if (!q.explanation) warnings.push("Belum ada pembahasan.");
+  (q.explanationImages || []).forEach((im, i) => {
+    if (!/^https?:\/\//i.test(im.url)) warnings.push(`Gambar pembahasan ${i + 1} bukan alamat http(s): "${String(im.url).slice(0, 40)}"`);
+  });
   return { errors, warnings };
 }
 
-// Kunci pembanding untuk mendeteksi soal ganda (abaikan huruf besar/tanda baca/spasi)
-export function dedupeKey(q) {
-  return String(q?.question || q?.vignette || "")
+// Kunci pembanding untuk mendeteksi soal ganda (abaikan huruf besar/tanda baca/spasi).
+// Sumber ikut dihitung: soal yang sama dari sumber BERBEDA (mis. keluar lagi di tahun lain)
+// bukan dianggap ganda, supaya fitur "Juga muncul di" bisa mendeteksi soal berulang.
+const normKey = s =>
+  String(s || "")
     .toLowerCase()
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, "");
+export function dedupeKey(q) {
+  const text = normKey(q?.question || q?.vignette);
+  if (!text) return "";
+  const src = normKey(String(q?.source || "").replace(/\.(pdf|docx?|xlsx?|pptx?|txt|csv|json)\s*$/i, ""));
+  return `${src}::${text}`;
 }

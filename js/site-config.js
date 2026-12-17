@@ -25,5 +25,9 @@ export const SITE_CONFIG = {
   },
 
   // Dipakai bila belum ada pengaturan nama situs di Firestore
-  defaultSiteName: "CBT Iris"
+  defaultSiteName: "CBT Iris",
+
+  // Firebase App Check (opsional, disarankan). Kosong = tidak aktif.
+  // Firebase Console → App Check → daftarkan aplikasi web dengan reCAPTCHA v3 → tempel "site key" di sini.
+  appCheckSiteKey: ""
 };

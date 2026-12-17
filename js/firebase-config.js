@@ -26,12 +26,26 @@ import {
   where,
   writeBatch,
   increment,
-  serverTimestamp
+  serverTimestamp,
+  onSnapshot,
+  deleteField
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+import { initializeAppCheck, ReCaptchaV3Provider } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app-check.js";
 import { SITE_CONFIG } from "./site-config.js";
 import { chunkQuestions, joinParts, catalogEntry, byModuleOrder, planPublish, sameCatalog, partId } from "./bundle.js";
 
 const app = initializeApp(SITE_CONFIG.firebase);
+
+// App Check (opsional): hanya web asli yang boleh memakai Firestore → skrip iseng tidak bisa menghabiskan kuota.
+// Aktif bila SITE_CONFIG.appCheckSiteKey diisi (kunci reCAPTCHA v3). Penegakan diatur di Firebase Console.
+if (SITE_CONFIG.appCheckSiteKey) {
+  try {
+    initializeAppCheck(app, { provider: new ReCaptchaV3Provider(SITE_CONFIG.appCheckSiteKey), isTokenAutoRefreshEnabled: true });
+  } catch (e) {
+    console.warn("App Check dilewati:", e.message);
+  }
+}
+
 let analytics = null;
 try {
   analytics = getAnalytics(app);
@@ -419,6 +433,40 @@ export const IrisDB = {
     }
   },
 
+  /**
+   * Admin membalas laporan dari pelapor yang mencentang "ingin dapat balasan".
+   * 2 penulisan: catatan balasan di laporan (+ ditandai selesai) dan kotak masuk pelapor inbox/{uid}.
+   * status: "fixed" (sudah diperbaiki) | "correct" (kunci sudah benar) | "invalid" (tidak dapat diproses)
+   */
+  async replyToReport(report, { status, message }, user) {
+    const now = Date.now();
+    const by = lc(user?.email);
+    const batch = writeBatch(db);
+    batch.update(doc(db, "reports", report.id), {
+      replyStatus: status, replyMessage: message, repliedAtMs: now, repliedBy: by,
+      status: "resolved", resolvedAtMs: now, resolvedBy: by, resolved_at: serverTimestamp()
+    });
+    if (report.reporterUid) {
+      batch.set(doc(db, "inbox", report.reporterUid), {
+        r: { [report.id]: {
+          status, message,
+          questionId: report.questionId || "", moduleTitle: report.moduleTitle || "",
+          questionPreview: String(report.questionPreview || "").slice(0, 200), category: report.category || "",
+          repliedAtMs: now
+        } },
+        updatedAtMs: now
+      }, { merge: true });
+    }
+    await batch.commit();
+  },
+
+  /** Kotak masuk balasan milik pengguna: 1 pembacaan */
+  async fetchInbox(uid) {
+    if (!uid) return {};
+    const s = await getDoc(doc(db, "inbox", uid));
+    return s.exists() ? s.data().r || {} : {};
+  },
+
   async reopenReports(ids) {
     for (let i = 0; i < ids.length; i += CHUNK) {
       const batch = writeBatch(db);
@@ -470,6 +518,23 @@ export const IrisDB = {
     } catch {
       return {};
     }
+  },
+
+  /**
+   * Dengarkan perubahan settings/public secara realtime (katalog modul + CMS).
+   * Biaya: 1 pembacaan saat mulai + 1 pembacaan setiap kali dokumen berubah (mis. admin menerbitkan perbaikan soal).
+   * Jauh lebih hemat daripada mengecek berkala. Mengembalikan fungsi untuk berhenti mendengarkan.
+   */
+  watchPublicSettings(onData) {
+    return onSnapshot(
+      doc(db, "settings", "public"),
+      snap => {
+        if (!snap.exists()) return;
+        const { updated_at, ...rest } = snap.data();
+        onData(rest);
+      },
+      err => console.warn("Listener pengaturan terputus:", err.message)
+    );
   },
 
   /** Simpan konfigurasi CMS (tampilan + isi halaman). siteName & announcement ikut disinkronkan untuk kompatibilitas. */
@@ -567,6 +632,38 @@ export const IrisDB = {
     return { rebuilt, total: entries.length, changed };
   },
 
+  /* ===================== STATISTIK PER SOAL ===================== */
+  // stats/{moduleId} = { q: { [questionId]: { n, c, p, A, B, C, D, E } }, updatedAtMs }
+  //   n = jumlah jawaban, c = benar, p = sebagian benar, A..E = berapa kali opsi itu dipilih.
+  // Dikirim SEKALI saat sesi selesai (1 penulisan untuk semua soal di sesi itu), memakai increment
+  // sehingga banyak mahasiswa bisa mengirim bersamaan tanpa saling menimpa.
+  async recordSessionStats(moduleId, entries) {
+    if (!moduleId || !entries || !entries.length) return;
+    const q = {};
+    entries.forEach(({ id, status, selected }) => {
+      if (!id) return;
+      const row = { n: increment(1) };
+      if (status === "correct") row.c = increment(1);
+      else if (status === "partial") row.p = increment(1);
+      (selected || []).forEach(L => { if (/^[A-E]$/.test(L)) row[L] = increment(1); });
+      q[id] = row;
+    });
+    await setDoc(doc(db, "stats", moduleId), { q, updatedAtMs: Date.now() }, { merge: true });
+  },
+
+  /** Panel admin: 1 pembacaan per modul */
+  async fetchModuleStats(moduleId) {
+    if (!moduleId) return {};
+    const s = await getDoc(doc(db, "stats", moduleId));
+    return s.exists() ? s.data().q || {} : {};
+  },
+
+  /** Hapus statistik satu soal (dipakai saat kunci/opsi diubah supaya angka lama tidak menyesatkan) */
+  async resetQuestionStats(moduleId, questionId) {
+    if (!moduleId || !questionId) return;
+    await setDoc(doc(db, "stats", moduleId), { q: { [questionId]: deleteField() }, updatedAtMs: Date.now() }, { merge: true });
+  },
+
   /* ===================== SESI LATIHAN PENGGUNA ===================== */
   async saveUserSession(uid, sessionId, payload) {
     if (!uid || !sessionId) return;
@@ -615,6 +712,16 @@ let publishRunning = null;
 let publishAgain = false;
 const emitPublish = (state, info = {}) => window.dispatchEvent(new CustomEvent("iris-publish", { detail: { state, ...info } }));
 
+function explainPublishError(err) {
+  const c = String(err?.code || ""), m = String(err?.message || "");
+  if (/permission-denied/.test(c) || /permission/i.test(m)) return "Ditolak aturan Firestore. Deploy firestore.rules terbaru (aturan koleksi bundles): firebase deploy --only firestore:rules, lalu muat ulang panel.";
+  if (/resource-exhausted/.test(c) || /quota/i.test(m)) return "Kuota Firestore harian habis (Spark: 50.000 baca/hari). Tunggu reset (sekitar pukul 14.00 WIB) atau upgrade ke Blaze, lalu klik Terbitkan ulang.";
+  if (/unavailable|network|offline/i.test(c + m)) return "Koneksi ke Firestore terputus. Cek internet lalu coba lagi.";
+  if (/unauthenticated/.test(c)) return "Sesi login berakhir. Muat ulang halaman dan login lagi.";
+  if (/invalid-argument|too large|exceeds/i.test(c + m)) return "Dokumen bundel terlalu besar atau ada data tak valid: " + m;
+  return "Penyebab tidak dikenali: " + (c ? c + " — " : "") + m;
+}
+
 async function runPublish(opts = {}) {
   if (publishRunning) { publishAgain = true; return publishRunning; }
   emitPublish("publishing");
@@ -625,7 +732,7 @@ async function runPublish(opts = {}) {
       return r;
     } catch (err) {
       console.error("Gagal menerbitkan katalog:", err);
-      emitPublish("error", { message: err.message });
+      emitPublish("error", { message: err.message, code: err.code || "", reason: explainPublishError(err) });
       throw err;
     } finally {
       publishRunning = null;

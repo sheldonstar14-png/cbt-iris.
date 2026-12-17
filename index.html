@@ -8,6 +8,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png" />
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#2563eb" />
   <script src="js/theme.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -36,6 +38,14 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <link rel="stylesheet" href="css/style.css" />
+  <style>
+    /* Tata letak HP: tidak ada elemen yang boleh melebar melebihi lebar layar.
+       - isi kolom grid boleh menyusut (bawaan grid: selebar isi terpanjangnya → kartu terpotong)
+       - "clip" (bukan "hidden") supaya header tetap menempel di atas saat digulir */
+    html, body { max-width: 100%; overflow-x: clip; }
+    .grid > * { min-width: 0; }
+    .break-anywhere { overflow-wrap: anywhere; }
+  </style>
 </head>
 
 <body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen antialiased">
@@ -69,6 +79,11 @@
           <i class="fa-solid fa-cloud-arrow-up"></i>
           <span class="hidden sm:inline">Admin</span>
         </a>
+        <button id="inboxBtn" type="button" data-tt="Balasan laporan"
+                class="hidden tt relative w-9 h-9 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition flex items-center justify-center">
+          <i class="fa-solid fa-bell text-sm"></i>
+          <span id="inboxBadge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+        </button>
         <button id="themeToggle" data-tt="Mode Gelap/Terang" data-cms-show="features.themeToggle"
                 class="tt w-9 h-9 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition flex items-center justify-center">
           <i id="themeIcon" class="fa-solid fa-moon text-sm"></i>
@@ -142,6 +157,7 @@
                   Panel Pengelola →
                 </a>
               </div>
+              <div id="offlineBar"></div>
               <div id="moduleGrid" class="grid sm:grid-cols-2 gap-3"></div>
             </div>
 
@@ -170,7 +186,7 @@
               <p class="font-display font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                 <i class="fa-solid fa-circle-info text-brand-500"></i> <span data-cms="guide.title">Fitur & Shortcut Keyboard</span>
               </p>
-              <div id="guideItems" class="space-y-1.5"></div>
+              <div id="guideItems" class="space-y-1.5 break-anywhere"></div>
             </div>
           </div>
 
@@ -182,6 +198,16 @@
               <p id="topicHint" data-cms="texts.topicHint" class="text-[11px] text-slate-500 dark:text-slate-400 mb-3 italic">Pilih modul terlebih dahulu...</p>
               <input id="questionSearchInput" type="search" placeholder="Cari kata di soal…" data-cms-attr="placeholder:texts.searchPlaceholder" data-cms-show="features.search"
                      class="mb-3 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
+              <div id="sourceFilterWrap" class="hidden mb-3 pb-3 border-b border-slate-200 dark:border-slate-700">
+                <div class="flex items-center justify-between mb-2">
+                  <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"><i class="fa-solid fa-book-open mr-1 text-medi-500"></i> Sumber Soal</p>
+                  <div class="flex gap-1.5">
+                    <button id="selectAllSources" type="button" class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 hover:bg-brand-200 transition">Semua</button>
+                    <button id="clearAllSources" type="button" class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 transition">Kosongkan</button>
+                  </div>
+                </div>
+                <div id="sourceFilterBox" class="max-h-48 overflow-y-auto space-y-1.5 pr-1"></div>
+              </div>
               <div id="topicFilterBody" data-cms-show="features.topicFilter">
               <div class="flex gap-2 mb-3">
                 <button id="selectAllTopics" type="button"
@@ -208,6 +234,13 @@
                       class="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-display font-bold text-base py-3.5 rounded-xl shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2 active:scale-[.98]">
                 <i class="fa-solid fa-play"></i> <span data-cms="texts.startBtn">Mulai Latihan Baru</span>
               </button>
+
+              <button id="weakBtn" type="button"
+                      class="hidden w-full bg-rose-50 dark:bg-rose-950/30 border-2 border-rose-300 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/40 text-rose-700 dark:text-rose-300 font-display font-bold text-sm py-2.5 rounded-xl transition flex items-center justify-center gap-2">
+                <i class="fa-solid fa-bullseye"></i> <span>Latihan Soal yang Sering Kusalahkan</span>
+                <span id="weakCount" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white">0</span>
+              </button>
+              <p id="weakHint" class="hidden text-[10px] text-center text-slate-500 dark:text-slate-400 -mt-1"></p>
 
               <div id="resumeSessionsWrap" class="hidden space-y-2"></div>
             </div>
@@ -276,7 +309,13 @@
                 <div class="min-w-0">
                   <p class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold" data-cms="texts.topicBadge">Modul & Topik</p>
                   <p id="qTopicLabel" class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">Topik</p>
+                  <p id="qSourceLabel" class="hidden text-[11px] text-slate-500 dark:text-slate-400 truncate"><i class="fa-solid fa-book-open mr-1"></i><span></span></p>
+                  <p id="qUpdatedLabel" class="hidden text-[11px] font-semibold text-sky-600 dark:text-sky-400 truncate"><i class="fa-solid fa-rotate mr-1"></i>Soal ini baru diperbarui admin</p>
                 </div>
+              </div>
+              <div id="langToggle" class="hidden inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-[11px] font-bold shrink-0" role="group" aria-label="Bahasa soal / Question language">
+                <button type="button" data-lang="id" class="px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition" aria-pressed="true">ID</button>
+                <button type="button" data-lang="en" class="px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition" aria-pressed="false">EN</button>
               </div>
               <button id="hintBtn" type="button"
                       class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 hover:bg-amber-200 transition flex items-center gap-1.5 shrink-0">
@@ -318,7 +357,13 @@
               <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <i class="fa-solid fa-table-cells mr-1"></i> <span data-cms="texts.navTitle">Navigasi Soal</span>
               </span>
-              <span id="answeredBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300">0/0</span>
+              <div class="flex items-center gap-1.5">
+                <button id="paletteColorToggle" type="button" data-tt="Sembunyikan warna benar/salah (H)" aria-pressed="false"
+                        class="tt w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:bg-brand-100 dark:hover:bg-brand-900/40 hover:text-brand-700 dark:hover:text-brand-300 transition flex items-center justify-center">
+                  <i id="paletteColorIcon" class="fa-solid fa-eye text-xs"></i>
+                </button>
+                <span id="answeredBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300">0/0</span>
+              </div>
             </div>
 
             <div id="navPalette" class="grid grid-cols-6 gap-1.5 max-h-72 overflow-y-auto p-1"></div>
@@ -420,6 +465,7 @@
         <h3 class="font-display font-bold text-base flex items-center gap-2 mb-4">
           <i class="fa-solid fa-book-open text-brand-500"></i> <span data-cms="texts.reviewTitle">Pembahasan, Mnemonic & Buzzword Lengkap</span>
         </h3>
+        <div id="reviewFilterBtns" class="flex flex-wrap gap-1.5 mb-4" role="group" aria-label="Sortir pembahasan"></div>
         <div id="resultReviewList" class="space-y-3"></div>
       </div>
     </section>
@@ -433,8 +479,8 @@
 
   <!-- MODAL: PENGADUAN SOAL -->
   <div id="reportModal" class="hidden fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-3">
-    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden animate-pop">
-      <div class="px-5 py-4 bg-rose-600 text-white flex items-center justify-between">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md max-h-[92vh] overflow-y-auto animate-pop">
+      <div class="px-5 py-4 bg-rose-600 text-white flex items-center justify-between sticky top-0 z-10">
         <h3 class="font-display font-bold text-base flex items-center gap-2">
           <i class="fa-solid fa-triangle-exclamation"></i> <span data-cms="texts.reportTitle">Pengaduan Masalah Soal</span>
         </h3>
@@ -461,11 +507,42 @@
           <textarea id="reportDesc" rows="3" placeholder="Jelaskan kendala…" data-cms-attr="placeholder:texts.reportDetailPh"
                     class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm px-3 py-2"></textarea>
         </div>
+        <div>
+          <label class="text-xs font-bold text-slate-500 uppercase tracking-wider">Lampiran bukti <span class="normal-case font-semibold">(opsional, maks 2 gambar)</span></label>
+          <div id="reportAttachList" class="mt-1.5 flex gap-2 flex-wrap"></div>
+          <label id="reportAttachBtn" class="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer transition">
+            <i class="fa-solid fa-image"></i> Tambah gambar
+            <input id="reportAttachInput" type="file" accept="image/*" multiple class="hidden" />
+          </label>
+          <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Misalnya foto halaman buku atau slide kuliah. Gambar otomatis dikecilkan sebelum dikirim.</p>
+        </div>
+        <label class="flex items-start gap-2.5 rounded-xl border border-slate-200 dark:border-slate-700 p-3 cursor-pointer hover:border-brand-400 transition">
+          <input type="checkbox" id="reportWantsReply" class="mt-0.5 rounded text-brand-600 focus:ring-brand-500" />
+          <span class="text-xs"><b>Saya ingin mendapat balasan dari admin</b>
+            <span class="block text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Wajib login Google. Balasan dikirim ke Gmail-mu dan muncul di ikon <i class="fa-solid fa-bell"></i> di web ini.</span></span>
+        </label>
+        <div id="reportLoginHint" class="hidden rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+          <span>Login Google dulu supaya admin bisa membalas laporanmu.</span>
+          <button id="reportLoginBtn" type="button" class="shrink-0 px-3 py-1.5 rounded-lg bg-white text-slate-800 border border-slate-200 font-bold"><i class="fa-brands fa-google text-rose-500"></i> Login</button>
+        </div>
         <button id="submitReportBtn" type="button"
                 class="w-full bg-rose-600 hover:bg-rose-700 text-white font-display font-bold text-sm py-3 rounded-xl shadow transition flex items-center justify-center gap-2">
           <i class="fa-solid fa-paper-plane"></i> <span data-cms="texts.reportSend">Kirim Laporan</span>
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: KOTAK MASUK BALASAN LAPORAN -->
+  <div id="inboxModal" class="hidden fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-3">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[88vh] overflow-y-auto animate-pop">
+      <div class="px-5 py-4 bg-brand-600 text-white flex items-center justify-between sticky top-0 z-10">
+        <h3 class="font-display font-bold text-base flex items-center gap-2"><i class="fa-solid fa-bell"></i> Balasan Laporanmu</h3>
+        <button id="closeInboxBtn" type="button" class="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="inboxList" class="p-4 space-y-3"></div>
     </div>
   </div>
 

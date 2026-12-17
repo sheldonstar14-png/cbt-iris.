@@ -25,7 +25,8 @@ const S = {
   proposals: [],
   reports: [],
   cur: null, // id modul yang sedang dikerjakan
-  stats: { open: 0, pending: 0 }
+  stats: { open: 0, pending: 0 },
+  qstats: {} // statistik per soal modul yang sedang dikelola: { [qid]: { n, c, p, A..E } }
 };
 const isAdmin = () => S.role === "owner" || S.role === "admin";
 const isOwner = () => S.role === "owner";
@@ -433,7 +434,7 @@ function renderPreview() {
       return `<div class="rounded-xl border ${border} p-3 text-xs space-y-1">
         <div class="flex justify-between gap-2"><b>${i + 1}. ${esc(qText(q).slice(0, 200))}</b>
           <button class="btn btn-g !py-0.5" data-prev-del="${i}"><i class="fa-solid fa-trash"></i></button></div>
-        <div class="text-[11px] text-slate-500">${esc(q.topic)} · ${q.engineType}${q.source ? " · " + esc(q.source) : ""}</div>
+        <div class="text-[11px] text-slate-500">${esc(q.topic)} · ${q.engineType}${q.source ? " · " + esc(q.source) : ""}${(q.explanationImages || []).length ? ` · 🖼 ${q.explanationImages.length} gambar pembahasan` : ""}</div>
         <div class="text-[11px]">${opts}</div>
         ${q._dup ? `<div class="text-amber-600">⚠ Soal ini sudah ada di modul (akan dilewati bila "Lewati soal ganda" aktif).</div>` : ""}
         ${v.errors.map(m => `<div class="text-rose-600">✖ ${esc(m)}</div>`).join("")}
@@ -573,8 +574,90 @@ async function loadManager() {
   const box = $("manageList");
   if (!id) return (box.innerHTML = `<p class="text-slate-400 italic">Pilih modul.</p>`);
   box.innerHTML = `<p class="text-slate-400">Memuat…</p>`;
-  S.managed = await DB().fetchQuestionsByModule(id);
+  const [managed, qstats] = await Promise.all([
+    DB().fetchQuestionsByModule(id),
+    DB().fetchModuleStats(id).catch(() => ({})) // 1 pembacaan
+  ]);
+  S.managed = managed;
+  S.qstats = qstats || {};
   renderManager();
+}
+
+/* =========================================================
+   STATISTIK PER SOAL (dari jawaban mahasiswa, dikirim saat sesi selesai)
+   ========================================================= */
+const STAT_MIN_N = 10; // statistik baru dianggap bermakna setelah dijawab minimal 10 kali
+const LETTERS = ["A", "B", "C", "D", "E"];
+
+function statInfo(q) {
+  const st = S.qstats[q.id];
+  if (!st || !st.n) return null;
+  const n = st.n;
+  const pct = Math.round(((st.c || 0) / n) * 100);
+  const keys = Array.isArray(q.correctAnswers) ? q.correctAnswers : q.correctAnswer ? [q.correctAnswer] : [];
+  const letters = LETTERS.filter(L => (q.options || {})[L]);
+  const share = L => (st[L] || 0) / n;
+  const bestKey = Math.max(0, ...keys.map(share));
+  // Opsi BUKAN kunci yang lebih sering dipilih daripada kuncinya → kunci perlu dicek / soal menjebak
+  const rival = letters.filter(L => !keys.includes(L)).sort((a, b) => share(b) - share(a))[0];
+  const suspicious = n >= STAT_MIN_N && keys.length > 0 && rival && share(rival) > bestKey;
+  return { n, pct, keys, letters, share, rival, suspicious, partial: st.p || 0 };
+}
+
+const pctColor = p => (p >= 70 ? "#059669" : p >= 40 ? "#d97706" : "#e11d48");
+
+function statLineHtml(q, mod) {
+  const si = statInfo(q);
+  if (!si) return `<div class="lead" style="margin:-.25rem 0 .45rem 2.55rem;font-size:.68rem;opacity:.7">📊 Belum ada data jawaban</div>`;
+  const dist = isPrak(q, mod)
+    ? ""
+    : " · " + si.letters
+        .map(L => {
+          const t = `${L} ${Math.round(si.share(L) * 100)}%`;
+          return si.keys.includes(L) ? `<b style="color:#059669">${t}✓</b>` : L === si.rival && si.suspicious ? `<b style="color:#e11d48">${t}</b>` : t;
+        })
+        .join(" · ");
+  const few = si.n < STAT_MIN_N ? ` <span style="opacity:.7">(data masih sedikit)</span>` : "";
+  const flag = si.suspicious ? ` <span class="pill warn">⚠ kunci perlu dicek</span>` : "";
+  return `<div class="lead" style="margin:-.25rem 0 .45rem 2.55rem;font-size:.68rem">📊 <b style="color:${pctColor(si.pct)}">${si.pct}% benar</b> · ${si.n} jawaban${few}${dist}${flag}</div>`;
+}
+
+function renderStatsPanel() {
+  const box = $("statsPanel");
+  if (!box) return;
+  const mod = modById($("manageModuleSelect").value);
+  const withData = S.managed.filter(q => !q.archived && statInfo(q));
+  const totalAnswers = withData.reduce((n, q) => n + statInfo(q).n, 0);
+  if (!withData.length) {
+    box.innerHTML = `<div class="lead" style="margin-bottom:.7rem">📊 Statistik jawaban mahasiswa akan muncul di sini setelah ada sesi latihan yang diselesaikan.</div>`;
+    return;
+  }
+  const ranked = withData
+    .map(q => ({ q, si: statInfo(q), no: S.managed.indexOf(q) + 1 }))
+    .filter(x => x.si.n >= STAT_MIN_N && (x.si.suspicious || x.si.pct < 50))
+    .sort((a, b) => Number(b.si.suspicious) - Number(a.si.suspicious) || a.si.pct - b.si.pct)
+    .slice(0, 15);
+  const rows = ranked.length
+    ? ranked
+        .map(({ q, si, no }) => {
+          const reason = si.suspicious
+            ? `Lebih banyak memilih <b>${si.rival}</b> (${Math.round(si.share(si.rival) * 100)}%) daripada kunci <b>${si.keys.join(", ")}</b>`
+            : `Hanya ${si.pct}% yang menjawab benar`;
+          return `<div class="listrow" style="justify-content:space-between;gap:.6rem">
+            <div style="min-width:0"><b>#${no}</b> ${esc(qText(q).slice(0, 110))}${qText(q).length > 110 ? "…" : ""}
+              <div class="lead" style="font-size:.68rem;margin-top:.15rem">${si.suspicious ? "⚠ " : ""}${reason} · ${si.n} jawaban</div></div>
+            <button class="btn btn-soft btn-sm" data-stat-edit="${esc(q.id)}" style="flex:none"><i class="fa-solid fa-pen"></i> Cek</button>
+          </div>`;
+        })
+        .join("")
+    : `<div class="lead">Belum ada soal yang mencurigakan. 👍</div>`;
+  box.innerHTML = `<details class="card" style="margin:0 0 .8rem;padding:.2rem .9rem" ${ranked.some(x => x.si.suspicious) ? "open" : ""}>
+      <summary style="cursor:pointer;font-weight:800;font-size:.84rem;padding:.65rem 0">📊 Soal yang perlu dicek
+        ${ranked.length ? `<span class="pill warn">${ranked.length}</span>` : ""}
+        <span class="lead" style="font-weight:600">· dari ${totalAnswers} jawaban mahasiswa di ${withData.length} soal</span></summary>
+      <p class="lead" style="margin:0 0 .5rem">Diurutkan dari yang paling mencurigakan. Hanya soal yang sudah dijawab minimal ${STAT_MIN_N} kali. Statistik satu soal otomatis direset saat kunci atau opsinya diubah.</p>
+      <div class="stack" style="padding-bottom:.8rem">${rows}</div>
+    </details>`;
 }
 
 function visibleManaged() {
@@ -602,7 +685,8 @@ function renderManager() {
             <span class="qno">${i + 1}</span>
             <div style="font-weight:600;line-height:1.4">${esc(qText(q).slice(0, 180))} ${q.archived ? `<span class="pill warn">diarsipkan</span>` : ""}</div>
           </div>
-          <div class="lead" style="margin:.3rem 0 .45rem 2.55rem"><span class="pill">${esc(q.topic || "Umum")}</span> ${isPrak(q, mod) ? "Praktikum" : "CBT"}${q.createdBy ? " · oleh " + esc(q.createdBy) : ""}</div>
+          <div class="lead" style="margin:.3rem 0 .45rem 2.55rem"><span class="pill">${esc(q.topic || "Umum")}</span> ${isPrak(q, mod) ? "Praktikum" : "CBT"}${q.source ? " · " + esc(q.source) : ""}${q.createdBy ? " · oleh " + esc(q.createdBy) : ""}</div>
+          ${statLineHtml(q, mod)}
           <div class="row" style="gap:.3rem;margin-left:2.55rem">
             <button class="btn btn-g btn-sm" data-q-up="${esc(q.id)}" title="Naikkan"><i class="fa-solid fa-arrow-up"></i></button>
             <button class="btn btn-g btn-sm" data-q-down="${esc(q.id)}" title="Turunkan"><i class="fa-solid fa-arrow-down"></i></button>
@@ -615,6 +699,7 @@ function renderManager() {
           )
           .join("");
   updateBulkBar();
+  renderStatsPanel();
 }
 
 function updateBulkBar() {
@@ -680,6 +765,13 @@ function initManager() {
     if (!id) return;
     e.target.checked ? S.sel.add(id) : S.sel.delete(id);
     updateBulkBar();
+  });
+
+  $("statsPanel")?.addEventListener("click", e => {
+    const b = e.target.closest("[data-stat-edit]");
+    if (!b) return;
+    const q = S.managed.find(x => x.id === b.dataset.statEdit);
+    if (q) openEdit(q);
   });
 
   // ----- seret & lepas -----
@@ -948,9 +1040,21 @@ function openEdit(q) {
   $("edImage").value = q.imageUrl || q.image_url || "";
   $("edImageStatus")?.classList.add("hidden");
   $("edExplanation").value = q.explanation || "";
+  renderExplImgRows(Array.isArray(q.explanationImages) ? q.explanationImages : []);
   $("edMnemonic").value = q.mnemonic || "";
   $("edNote").value = q.note || "";
   $("edHint").value = q.hint || "";
+  const en = q.en || {};
+  $("edEnTopic").value = en.topic || "";
+  $("edEnQuestion").value = en.question || "";
+  $("edEnExplanation").value = en.explanation || "";
+  $("edEnMnemonic").value = en.mnemonic || "";
+  $("edEnNote").value = en.note || "";
+  $("edEnHint").value = en.hint || "";
+  $("edEnOptions").innerHTML = ["A", "B", "C", "D", "E"]
+    .map(k => `<div class="flex gap-1 items-center"><b class="w-5 text-xs">${k}</b><input class="inp !py-1" data-enopt="${k}" value="${esc((en.options || {})[k] || "")}" /></div>`)
+    .join("");
+  $("edEnBox").open = Boolean(en.question || en.explanation);
   $("edCbtBox").classList.toggle("hidden", prak);
   $("edPrakBox").classList.toggle("hidden", !prak);
   if (prak) {
@@ -970,6 +1074,27 @@ function openEdit(q) {
       : "Belum ada riwayat.";
   }).catch(() => ($("edHistory").textContent = "Riwayat tidak dapat dimuat."));
   $("editModal").classList.remove("hidden");
+}
+
+/* ---------- Gambar pembahasan di jendela edit ---------- */
+function explImgRowHtml(im = { url: "", caption: "" }) {
+  const url = String(im.url || "");
+  return `<div class="eimg-row flex gap-1.5 items-center">
+    ${url ? `<img src="${esc(url)}" alt="" class="w-10 h-10 rounded border object-cover shrink-0" />` : `<span class="w-10 h-10 rounded border border-dashed shrink-0"></span>`}
+    <input class="inp !py-1 !text-[11px]" data-eimg="url" placeholder="https://… alamat gambar" value="${esc(url)}" />
+    <input class="inp !py-1 !text-[11px]" data-eimg="cap" placeholder="Keterangan (opsional)" value="${esc(im.caption || "")}" />
+    <button type="button" class="btn btn-g btn-sm" data-eimg-up title="Naikkan">↑</button>
+    <button type="button" class="btn btn-r btn-sm" data-eimg-del title="Hapus">✕</button>
+  </div>`;
+}
+function renderExplImgRows(list) {
+  $("edExplImgs").innerHTML = list.map(explImgRowHtml).join("");
+  $("edExplImgStatus").classList.add("hidden");
+}
+function readExplImgRows() {
+  return [...document.querySelectorAll("#edExplImgs .eimg-row")]
+    .map(r => ({ url: r.querySelector('[data-eimg="url"]').value.trim(), caption: r.querySelector('[data-eimg="cap"]').value.trim() }))
+    .filter(x => x.url);
 }
 
 function addSlotRow(sl = { label: "", matchMode: "strict", acceptedAnswers: [] }) {
@@ -1023,6 +1148,35 @@ function initEditModal() {
     if (f) { e.preventDefault(); await upEdImage(f); }
   });
   $("edAddSlotBtn").addEventListener("click", () => addSlotRow());
+
+  // ----- gambar pembahasan -----
+  $("edExplImgAdd").addEventListener("click", () => {
+    $("edExplImgs").insertAdjacentHTML("beforeend", explImgRowHtml());
+    $("edExplImgs").lastElementChild.querySelector('[data-eimg="url"]').focus();
+  });
+  $("edExplImgFile").addEventListener("change", async e => {
+    const files = [...(e.target.files || [])].filter(f => /^image\//.test(f.type));
+    e.target.value = "";
+    if (!files.length) return;
+    const st = $("edExplImgStatus");
+    st.classList.remove("hidden");
+    for (let i = 0; i < files.length; i++) {
+      st.textContent = `Mengunggah gambar ${i + 1}/${files.length}…`;
+      try {
+        const url = await DB().uploadPreparatImage(files[i], files[i].name || "pembahasan.png", "pembahasan");
+        $("edExplImgs").insertAdjacentHTML("beforeend", explImgRowHtml({ url, caption: "" }));
+      } catch (err) {
+        toast("Gagal mengunggah: " + (err.message || err), "error");
+      }
+    }
+    st.textContent = "Selesai. Isi keterangan bila perlu, lalu klik Simpan.";
+  });
+  $("edExplImgs").addEventListener("click", e => {
+    const row = e.target.closest(".eimg-row");
+    if (!row) return;
+    if (e.target.closest("[data-eimg-del]")) row.remove();
+    else if (e.target.closest("[data-eimg-up]") && row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling);
+  });
   $("edSlotsBox").addEventListener("click", e => e.target.closest("[data-slot-del]")?.closest(".slot-row")?.remove());
 
   $("editSaveBtn").addEventListener("click", () =>
@@ -1038,10 +1192,22 @@ function initEditModal() {
         question: $("edQuestion").value.trim(),
         imageUrl: $("edImage").value.trim(),
         explanation: $("edExplanation").value.trim(),
+        explanationImages: readExplImgRows(),
         mnemonic: $("edMnemonic").value.trim(),
         note: $("edNote").value.trim(),
         hint: $("edHint").value.trim()
       };
+      {
+        const enOpts = {};
+        document.querySelectorAll("#edEnOptions [data-enopt]").forEach(i => { if (i.value.trim()) enOpts[i.dataset.enopt] = i.value.trim(); });
+        const en = {
+          topic: $("edEnTopic").value.trim(), question: $("edEnQuestion").value.trim(), options: enOpts,
+          explanation: $("edEnExplanation").value.trim(), mnemonic: $("edEnMnemonic").value.trim(),
+          note: $("edEnNote").value.trim(), hint: $("edEnHint").value.trim()
+        };
+        Object.keys(en).forEach(k => { if (!en[k] || (k === "options" && !Object.keys(en[k]).length)) delete en[k]; });
+        upd.en = Object.keys(en).length ? en : null; // null = hapus versi Inggris
+      }
       if (prak) {
         const slots = [...document.querySelectorAll("#edSlotsBox .slot-row")]
           .map((r, i) => ({
@@ -1062,7 +1228,19 @@ function initEditModal() {
         Object.assign(upd, { options, correctAnswers: keys, correctAnswer: keys[0], isMultiple: keys.length > 1, engineType: "cbt" });
       }
       if (!upd.question && !upd.imageUrl) throw new Error("Soal tidak boleh kosong.");
+      const badImg = upd.explanationImages.find(im => !/^https?:\/\//i.test(im.url));
+      if (badImg) throw new Error(`Alamat gambar pembahasan harus diawali https:// ("${badImg.url.slice(0, 40)}")`);
       await DB().updateQuestion(moduleId, q.id, upd, { user: S.user, before: q });
+      // Kunci/opsi/kolom berubah → statistik lama tidak lagi relevan, reset untuk soal ini
+      const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+      const answerChanged = prak
+        ? !same(upd.praktikumSlots, q.praktikumSlots)
+        : !same(upd.correctAnswers, q.correctAnswers) || !same(upd.options, q.options);
+      if (answerChanged && S.qstats[q.id]) {
+        await DB().resetQuestionStats(moduleId, q.id).catch(() => {});
+        delete S.qstats[q.id];
+        toast("Kunci/opsi berubah → statistik soal ini direset.", "info");
+      }
       const targetModule = $("edModule").value;
       if (targetModule && targetModule !== moduleId) {
         await DB().moveQuestions(moduleId, targetModule, [q.id], S.user);
@@ -1198,7 +1376,7 @@ function renderReports() {
           <span class="px-2 py-0.5 rounded-full ${done ? "bg-emerald-600" : "bg-rose-600"} text-white text-[10px] font-bold">${rs.length} laporan</span>
         </div>
         <div class="text-[11px] text-slate-500">${esc(first.moduleTitle || "")}</div>
-        ${rs.map(r => `<div class="text-[11px] border-t border-slate-200/70 dark:border-slate-700/70 pt-1"><b>${esc(r.category || "Kendala")}</b> · ${esc(r.reporterName || "Anonim")} · ${fmtDate(r.createdAtMs)}<br>${esc(r.description || "")}</div>`).join("")}
+        ${rs.map(reportItemHtml).join("")}
         ${done ? `<div class="text-[11px] text-emerald-700 dark:text-emerald-300 pt-1">✔ Diselesaikan${resolvers.length ? " oleh " + esc(resolvers.join(", ")) : ""}${when ? " · " + fmtDate(when) : ""}</div>` : ""}
         <div class="flex gap-1 pt-1">
           <button class="btn btn-g !py-1" data-r-open="${esc(qid)}" data-r-mod="${esc(first.moduleId || "")}">Buka soal</button>
@@ -1210,7 +1388,69 @@ function renderReports() {
     .join("");
 }
 
+/* ---------- Satu laporan: isi, lampiran, dan balasan ---------- */
+const REPLY_LABEL = { fixed: "✅ Sudah diperbaiki", correct: "💡 Kunci sudah benar", invalid: "↩️ Tidak dapat diproses" };
+const REPLY_TEMPLATES = {
+  fixed: "Terima kasih banyak atas laporannya! Setelah kami cek, memang ada yang perlu dibenahi pada soal ini, dan sekarang sudah kami perbaiki.\n\nPerbaikannya: ",
+  correct: "Terima kasih sudah bertanya dan teliti mengecek soalnya! Setelah kami cek ulang, kunci jawaban soal ini sudah benar, yaitu: \n\nPenjelasannya: \n\nSemoga membantu, semangat belajarnya!",
+  invalid: "Terima kasih atas laporannya. Untuk saat ini laporan ini belum bisa kami proses karena: \n\nKalau masih ada yang mengganjal, silakan kirim laporan lagi dengan penjelasan yang lebih lengkap ya."
+};
+
+function gmailComposeUrl(r, status, message) {
+  const name = r.reporterName && r.reporterName !== "Anonim" ? r.reporterName : "";
+  const body =
+    `Halo${name ? " " + name : ""},\n\n${message}\n\n` +
+    `— — —\nLaporanmu (${r.category || "Kendala"}): "${String(r.description || "").slice(0, 300)}"\n` +
+    `Soal: "${String(r.questionPreview || "").slice(0, 200)}"\nModul: ${r.moduleTitle || "-"}\n` +
+    `Status: ${REPLY_LABEL[status] || status}\n\nSalam,\nAdmin ${$("panelSiteName")?.textContent || "CBT Iris"}`;
+  const q = new URLSearchParams({ view: "cm", fs: "1", to: r.reporterEmail || "", su: `Balasan laporan soal — ${r.moduleTitle || "CBT Iris"}`, body });
+  return `https://mail.google.com/mail/?${q.toString()}`;
+}
+
+function reportItemHtml(r) {
+  const atts = Array.isArray(r.attachments) ? r.attachments : [];
+  const attHtml = atts.length
+    ? `<div class="flex gap-1.5 mt-1">${atts.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Buka lampiran"><img src="${esc(u)}" alt="Lampiran" class="w-16 h-16 rounded border object-cover" /></a>`).join("")}</div>`
+    : "";
+  let replyHtml = "";
+  if (r.wantsReply && r.reporterEmail) {
+    replyHtml = r.replyStatus
+      ? `<div class="mt-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 p-2">
+           <b>✔ Sudah dibalas</b> · ${esc(REPLY_LABEL[r.replyStatus] || r.replyStatus)} · ${fmtDate(r.repliedAtMs)}${r.repliedBy ? " · " + esc(r.repliedBy) : ""}
+           <div style="white-space:pre-line;margin-top:.25rem">${esc(r.replyMessage || "")}</div>
+           <button class="btn btn-g btn-sm" style="margin-top:.35rem" data-reply-gmail="${esc(r.id)}"><i class="fa-solid fa-envelope"></i> Buka Gmail lagi</button>
+         </div>`
+      : `<details class="mt-1.5 rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/60 dark:bg-sky-950/20 p-2" data-reply-for="${esc(r.id)}">
+           <summary class="cursor-pointer font-bold text-sky-700 dark:text-sky-300">✉ Balas laporan ini</summary>
+           <div class="stack" style="margin-top:.5rem">
+             <select class="inp" data-reply-status>
+               <option value="">— pilih hasil pengecekan —</option>
+               ${Object.entries(REPLY_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}
+             </select>
+             <textarea class="inp" rows="6" data-reply-msg placeholder="Tulis balasan… (pilih hasil di atas untuk mengisi kerangka otomatis)"></textarea>
+             <p class="lead" style="font-size:.68rem">Balasan disimpan di kotak masuk 🔔 pelapor, lalu Gmail terbuka dengan email yang sudah terisi. Tinggal periksa dan klik <b>Kirim</b> di Gmail.</p>
+             <button class="btn btn-ok btn-sm" data-reply-send="${esc(r.id)}"><i class="fa-solid fa-paper-plane"></i> Simpan balasan &amp; buka Gmail</button>
+           </div>
+         </details>`;
+  }
+  return `<div class="text-[11px] border-t border-slate-200/70 dark:border-slate-700/70 pt-1">
+      <b>${esc(r.category || "Kendala")}</b> · ${esc(r.reporterName || "Anonim")} · ${fmtDate(r.createdAtMs)}
+      ${r.wantsReply ? ` · <span class="pill accent">✉ minta balasan · ${esc(r.reporterEmail || "")}</span>` : ""}
+      <br>${esc(r.description || "")}${attHtml}${replyHtml}
+    </div>`;
+}
+
 function initReports() {
+  // kerangka balasan otomatis saat memilih hasil pengecekan (tidak menimpa tulisan admin)
+  $("reportList").addEventListener("change", e => {
+    const sel = e.target.closest("[data-reply-status]");
+    if (!sel) return;
+    const box = sel.closest("[data-reply-for]");
+    const ta = box.querySelector("[data-reply-msg]");
+    const isTemplate = !ta.value.trim() || Object.values(REPLY_TEMPLATES).includes(ta.value);
+    if (isTemplate && REPLY_TEMPLATES[sel.value]) ta.value = REPLY_TEMPLATES[sel.value];
+  });
+
   $("reloadReportsBtn").addEventListener("click", () => guard(null, loadReports));
   $("repViewOpen").addEventListener("click", () => { S.reportView = "open"; renderReports(); });
   $("repViewDone").addEventListener("click", () => { S.reportView = "resolved"; renderReports(); });
@@ -1218,6 +1458,28 @@ function initReports() {
     const b = e.target.closest("button");
     if (!b) return;
     const groups = $("reportList")._groups;
+    if (b.dataset.replySend) {
+      const r = S.reports.find(x => x.id === b.dataset.replySend);
+      const box = b.closest("[data-reply-for]");
+      const status = box.querySelector("[data-reply-status]").value;
+      const message = box.querySelector("[data-reply-msg]").value.trim();
+      if (!r) return;
+      if (!status) return toast("Pilih hasil pengecekan dulu.", "warn");
+      if (message.length < 10 || Object.values(REPLY_TEMPLATES).map(t => t.trim()).includes(message)) return toast("Lengkapi isi balasan dulu (kerangka masih kosong).", "warn");
+      // Gmail dibuka LANGSUNG saat klik (bila menunggu penyimpanan dulu, browser bisa memblokir jendela baru)
+      window.open(gmailComposeUrl(r, status, message), "_blank", "noopener");
+      guard(b, async () => {
+        await DB().replyToReport(r, { status, message }, S.user);
+        toast("Balasan tersimpan di kotak masuk pelapor. Jangan lupa klik Kirim di Gmail.", "success");
+        await loadReports();
+      });
+      return;
+    }
+    if (b.dataset.replyGmail) {
+      const r = S.reports.find(x => x.id === b.dataset.replyGmail);
+      if (r) window.open(gmailComposeUrl(r, r.replyStatus, r.replyMessage || ""), "_blank", "noopener");
+      return;
+    }
     if (b.dataset.rDone) {
       const ids = (groups?.get(b.dataset.rDone) || []).map(r => r.id);
       guard(b, async () => { await DB().resolveReports(ids, S.user); toast("Laporan dipindah ke tab Selesai.", "success"); await loadReports(); });
@@ -1328,9 +1590,13 @@ function initPublishStatus() {
     else if (d.state === "publishing") set("warn", "fa-spinner fa-spin", "Menerbitkan…");
     else if (d.state === "ok") {
       S.catalogAtMs = Date.now();
-      set("ok", "fa-circle-check", d.rebuilt ? `Terbit (${d.rebuilt} modul diperbarui)` : "Tersinkron");
+      chip.title = ""; set("ok", "fa-circle-check", d.rebuilt ? `Terbit (${d.rebuilt} modul diperbarui)` : "Tersinkron");
       if (S.tab === "dasbor") renderDashboard();
-    } else if (d.state === "error") set("bad", "fa-triangle-exclamation", "Gagal terbit — coba lagi");
+    } else if (d.state === "error") {
+      set("bad", "fa-triangle-exclamation", "Gagal terbit — coba lagi");
+      chip.title = d.reason || d.message || "";
+      toast("Gagal terbit: " + (d.reason || d.message || "penyebab tidak diketahui"), "error");
+    }
   });
   const run = (btn, force) => guard(btn, async () => {
     const r = await DB().publishNow({ force });

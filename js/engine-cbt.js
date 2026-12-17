@@ -73,6 +73,22 @@ export function getAnswerKeys(q) {
   return [];
 }
 
+// Gambar pembahasan: [{ url, caption }] (data lama tanpa field ini → [])
+export function getExplanationImages(q) {
+  const arr = Array.isArray(q?.explanationImages) ? q.explanationImages : [];
+  return arr.map(x => (typeof x === "string" ? { url: x, caption: "" } : { url: String(x?.url || ""), caption: String(x?.caption || "") })).filter(x => x.url.trim());
+}
+
+// Gambar dari Cloudinary dikecilkan & dikompres otomatis (format terbaik untuk browser, lebar maks 1000px)
+// → hemat kuota bandwidth Cloudinary dan lebih cepat di HP. URL selain Cloudinary dibiarkan apa adanya.
+export function optimizeImageUrl(url, width = 1000) {
+  const u = String(url || "");
+  const m = u.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/);
+  if (!m) return u;
+  if (/^(?:[a-z]{1,3}_[^/,]+,?)+\//.test(m[2])) return u; // sudah ada transformasi
+  return `${m[1]}f_auto,q_auto,c_limit,w_${width}/${m[2]}`;
+}
+
 // ---------------------------------------------------------------------------
 // PENILAIAN CBT  → { status: "correct"|"partial"|"wrong", score: 0..1, correctKeys }
 // Pilihan ganda: skor = (benar dipilih − salah dipilih) / jumlah kunci, minimal 0.
@@ -255,6 +271,19 @@ export function buildStructuredExplanationHTML(question) {
        </div>`
     : "";
 
+  const imgs = getExplanationImages(question);
+  const imagesBlock = imgs.length
+    ? `<div class="mt-3 grid ${imgs.length > 1 ? "sm:grid-cols-2" : ""} gap-2.5">${imgs
+        .map(
+          im => `<figure class="q-image-frame rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2">
+            <img data-q-img src="${escapeHTML(optimizeImageUrl(im.url))}" data-zoom-src="${escapeHTML(im.url)}" alt="${escapeHTML(im.caption || "Gambar pembahasan")}" loading="lazy"
+                 class="w-full max-h-72 object-contain rounded cursor-zoom-in" />
+            ${im.caption ? `<figcaption class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 text-center">${escapeHTML(im.caption)}</figcaption>` : ""}
+          </figure>`
+        )
+        .join("")}</div>`
+    : "";
+
   const sourceBlock = sourceText
     ? `<p class="text-[11px] text-slate-500 dark:text-slate-400"><i class="fa-solid fa-book-open mr-1"></i>Sumber: ${escapeHTML(sourceText)}</p>`
     : "";
@@ -266,6 +295,7 @@ export function buildStructuredExplanationHTML(question) {
           <i class="fa-solid fa-book-medical text-brand-500"></i> Pembahasan & Mekanisme
         </p>
         <p class="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">${escapeHTML(explanationText)}</p>
+        ${imagesBlock}
       </div>
       ${mnemonicBlock}
       ${noteBlock}

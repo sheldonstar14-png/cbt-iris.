@@ -232,6 +232,7 @@
                     <button class="btn btn-g btn-sm" data-bulk="restore">Pulihkan</button>
                     <button class="btn btn-r btn-sm" data-bulk="delete">Hapus permanen</button>
                   </div>
+                  <div id="statsPanel" style="font-size:.8rem"></div>
                   <div id="manageList" style="font-size:.8rem"></div>
                 </div>
               </div>
@@ -373,11 +374,36 @@
         <button type="button" id="edAddSlotBtn" class="btn btn-g"><i class="fa-solid fa-plus"></i> Tambah kolom</button>
       </div>
       <label class="text-[11px] font-semibold block">Pembahasan<textarea id="edExplanation" rows="4" class="inp mt-1"></textarea></label>
+      <div id="edExplImgBox" class="space-y-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-semibold">Gambar pembahasan <span class="font-normal text-slate-500">(tampil di akhir pembahasan, boleh lebih dari satu)</span></span>
+          <span class="flex gap-1.5">
+            <label class="btn btn-g btn-sm cursor-pointer"><i class="fa-solid fa-upload"></i> Unggah<input id="edExplImgFile" type="file" accept="image/*" multiple class="hidden" /></label>
+            <button type="button" id="edExplImgAdd" class="btn btn-g btn-sm"><i class="fa-solid fa-link"></i> Tempel URL</button>
+          </span>
+        </div>
+        <div id="edExplImgs" class="space-y-1.5"></div>
+        <p id="edExplImgStatus" class="text-[11px] text-slate-500 hidden"></p>
+      </div>
       <div class="grid sm:grid-cols-2 gap-2">
         <label class="text-[11px] font-semibold">Mnemonic<textarea id="edMnemonic" rows="2" class="inp mt-1"></textarea></label>
         <label class="text-[11px] font-semibold">Catatan<textarea id="edNote" rows="2" class="inp mt-1"></textarea></label>
       </div>
       <label class="text-[11px] font-semibold block">Hint<input id="edHint" class="inp mt-1" /></label>
+      <details id="edEnBox" class="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5">
+        <summary class="text-[11px] font-bold cursor-pointer">English version (opsional)</summary>
+        <div class="space-y-2 mt-2">
+          <label class="text-[11px] font-semibold block">Topic (EN)<input id="edEnTopic" class="inp mt-1" /></label>
+          <label class="text-[11px] font-semibold block">Question (EN)<textarea id="edEnQuestion" rows="3" class="inp mt-1"></textarea></label>
+          <div id="edEnOptions" class="space-y-1"></div>
+          <label class="text-[11px] font-semibold block">Explanation (EN)<textarea id="edEnExplanation" rows="4" class="inp mt-1"></textarea></label>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <label class="text-[11px] font-semibold">Mnemonic (EN)<textarea id="edEnMnemonic" rows="2" class="inp mt-1"></textarea></label>
+            <label class="text-[11px] font-semibold">Note (EN)<textarea id="edEnNote" rows="2" class="inp mt-1"></textarea></label>
+          </div>
+          <label class="text-[11px] font-semibold block">Hint (EN)<input id="edEnHint" class="inp mt-1" /></label>
+        </div>
+      </details>
       <details id="edHistoryBox" class="text-[11px]"><summary class="cursor-pointer font-semibold">Riwayat perubahan</summary><div id="edHistory" class="mt-2 space-y-1"></div></details>
       <div class="flex justify-end gap-2">
         <button id="editCancelBtn" class="btn btn-g">Batal</button>

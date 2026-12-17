@@ -80,12 +80,54 @@ function fuzzyEquals(user, accepted) {
   return levenshtein(user, accepted) <= tolerance;
 }
 
+/* ---------- Pencocokan "luwes" untuk mode persis ----------
+   Jawaban dianggap benar bila SEMUA kata penting dari salah satu kunci muncul di jawaban mahasiswa,
+   walau ada kata tambahan, imbuhan, atau salah ketik kecil. Contoh:
+     kunci "invalid (ulangi)"  ←  "invalid harus diulangi" ✔ ("diulangi" = di- + ulangi)
+     kunci "invalid"           ←  "hasilnya invalid" ✔
+   Pengaman supaya tidak bisa diakali:
+     - kata ingkar tepat di depan kata kunci ("tidak invalid", "bukan reaktif", "non reaktif") ✘
+     - jawaban menebak beberapa pilihan ("positif atau negatif", "positif/negatif") ✘
+     - kata yang hanya MENGANDUNG kunci tanpa imbuhan Indonesia yang wajar ("invalid" ≠ "valid") ✘ */
+const NEG_WORDS = new Set(["tidak", "tdk", "bukan", "non", "tanpa", "belum", "not", "no", "un"]);
+const SKIP_WORDS = new Set(["yang", "dan", "dengan", "di", "ke", "dari", "pada", "untuk", "the", "of", "a", "an"]);
+const PREFIXES = ["", "di", "me", "mem", "men", "meng", "meny", "ber", "be", "ter", "pe", "pem", "pen", "peng", "per", "ke", "se"];
+const SUFFIXES = ["", "nya", "kan", "an", "i", "lah", "kah"];
+
+function tokenMatch(u, a) {
+  if (u === a) return true;
+  // salah ketik kecil pada kata yang cukup panjang
+  if (a.length >= 5 && levenshtein(u, a) <= (a.length >= 9 ? 2 : 1)) return true;
+  // imbuhan bahasa Indonesia: di-ulangi, ulang-i, peng-ulang-an, dst.
+  if (a.length >= 4) {
+    for (const p of PREFIXES) for (const s of SUFFIXES) if ((p || s) && u === p + a + s) return true;
+  }
+  return false;
+}
+
+function containsAnswer(userRaw, acceptedNorm) {
+  const raw = String(userRaw || "");
+  const userTok = normalizeText(raw).split(" ").filter(Boolean);
+  const keyTok = acceptedNorm.split(" ").filter(t => t && !SKIP_WORDS.has(t));
+  if (!keyTok.length || !userTok.length) return false;
+  // menebak beberapa jawaban sekaligus
+  if (/\//.test(raw) || userTok.includes("atau") || userTok.includes("or")) return false;
+  const keyHasNeg = keyTok.some(t => NEG_WORDS.has(t));
+  for (const k of keyTok) {
+    const j = userTok.findIndex(u => tokenMatch(u, k));
+    if (j < 0) return false;
+    // kata ingkar tepat sebelum kata kunci (dan kuncinya sendiri tidak mengandung kata ingkar)
+    if (!keyHasNeg && !NEG_WORDS.has(k) && [userTok[j - 1], userTok[j - 2]].some(w => w && NEG_WORDS.has(w))) return false;
+  }
+  return true;
+}
+
 function matchSlot(slot, userRaw) {
   const user = normalizeText(userRaw);
   if (!user) return false;
   const accepted = slot.acceptedAnswers.map(normalizeText).filter(Boolean);
   if (slot.matchMode === "keyword") return accepted.some(k => user.includes(k));
-  return accepted.some(a => fuzzyEquals(user, a));
+  return accepted.some(a => fuzzyEquals(user, a) || containsAnswer(userRaw, a));
 }
 
 // → { status:"correct"|"partial"|"wrong", score:0..1, slotResults:[...] }
@@ -122,17 +164,10 @@ export function renderPraktikumEngine(container, q, ans, { submitted = false, re
   const results = Array.isArray(ans?.slotResults) ? ans.slotResults : [];
   const imageUrl = getImageUrl(q);
 
-  const imageAreaHTML = imageUrl
-    ? imageBlockHTML(imageUrl, "max-h-[62vh] min-h-[220px]")
-    : `<div class="bg-amber-50 dark:bg-amber-950/30 rounded-xl border-2 border-dashed border-amber-300 dark:border-amber-800 p-8 text-center min-h-[260px] flex flex-col items-center justify-center">
-         <i class="fa-regular fa-image text-4xl text-amber-500 mb-2"></i>
-         <p class="font-display font-bold text-sm text-amber-800 dark:text-amber-200">Gambar Preparat Belum Tersedia</p>
-         <p class="text-xs text-amber-700 dark:text-amber-300 mt-1 max-w-xs">Jika gambar pada soal ini belum terinput atau rusak, silakan laporkan agar segera diperbaiki.</p>
-         <button type="button" data-report-preset="Gambar Tidak Muncul"
-                 class="mt-3 px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition flex items-center gap-1.5">
-           <i class="fa-solid fa-triangle-exclamation"></i> Laporkan Gambar Kosong
-         </button>
-       </div>`;
+  // Soal tanpa gambar (mis. interpretasi rapid test) → panel gambar tidak ditampilkan sama sekali,
+  // instruksi & kolom isian memakai lebar penuh. Gambar yang ADA tapi gagal dimuat tetap
+  // menampilkan pesan "Gambar Gagal Dimuat" + tombol lapor (lihat bindImageFallbacks).
+  const imageAreaHTML = imageUrl ? imageBlockHTML(imageUrl, "max-h-[62vh] min-h-[220px]") : "";
 
   const fieldsHTML = slots
     .map((slot, idx) => {
@@ -175,15 +210,19 @@ export function renderPraktikumEngine(container, q, ans, { submitted = false, re
     .join("");
 
   container.innerHTML = `
-    <div class="p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-      <div class="md:col-span-6 space-y-2">
+    <div class="p-5 grid grid-cols-1 ${imageUrl ? "md:grid-cols-12" : ""} gap-5 items-start">
+      ${
+        imageUrl
+          ? `<div class="md:col-span-6 space-y-2">
         <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
           <i class="fa-solid fa-microscope text-medi-500"></i> Foto Preparat / Objek
         </span>
         <div>${imageAreaHTML}</div>
-      </div>
+      </div>`
+          : ""
+      }
 
-      <div class="md:col-span-6 space-y-4">
+      <div class="${imageUrl ? "md:col-span-6" : "w-full max-w-3xl"} space-y-4">
         <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5">
           <span class="text-[11px] font-bold uppercase tracking-wider text-medi-600 dark:text-medi-400">Instruksi Praktikum (${slots.length} Kolom Isian)</span>
           <p id="vignetteText" class="vignette-zoom mt-1 text-sm sm:text-[15px] font-medium text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line">${escapeHTML(

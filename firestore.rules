@@ -13,6 +13,13 @@ service cloud.firestore {
     function isStaff()    { return hasRole() && myRole() in ['owner', 'admin', 'contributor']; }
     function notInitialized() { return !exists(/databases/$(database)/documents/settings/public); }
 
+    // Alamat gambar dari akun Cloudinary situs ini (ganti "sjmtyk3d" bila cloudName di site-config.js berubah)
+    function cldUrl(v) { return v is string && v.size() <= 400 && v.matches('https://res[.]cloudinary[.]com/sjmtyk3d/.*'); }
+    // Teks pendek: string dengan panjang maksimal n
+    function shortStr(v, n) { return v is string && v.size() <= n; }
+    // Kolom opsional: boleh tidak ada; bila ada harus string pendek
+    function optStr(data, key, n) { return !(key in data) || shortStr(data[key], n); }
+
     // ---------- Peran ----------
     match /roles/{email} {
       allow get:  if signedIn() && (myEmail() == email || isAdmin());
@@ -30,18 +37,27 @@ service cloud.firestore {
     // ---------- Pengaturan ----------
     match /settings/{docId} {
       allow read: if docId == 'public' || isAdmin();     // 'private' berisi daftar penerima notifikasi
-      allow create: if docId == 'public' && signedIn() && notInitialized()
-                    && getAfter(/databases/$(database)/documents/roles/$(myEmail())).data.role == 'owner';
-      allow write: if isAdmin();
+      allow create: if isAdmin()
+                    || (docId == 'public' && signedIn() && notInitialized()
+                        && getAfter(/databases/$(database)/documents/roles/$(myEmail())).data.role == 'owner');
+      allow update: if isAdmin();
+      // PERBAIKAN: settings/public tidak boleh dihapus. Bila terhapus, sistem dianggap "belum disiapkan"
+      // dan SIAPA PUN yang login bisa mengklaim diri sebagai owner lewat setup.html.
+      allow delete: if isAdmin() && docId != 'public';
     }
 
-    // ---------- Modul & soal: semua orang boleh membaca, hanya admin yang menulis ----------
+    // ---------- Modul: semua orang boleh membaca (dokumennya sedikit), hanya admin yang menulis ----------
     match /modules/{moduleId} {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    // ---------- Soal asli ----------
+    // PERBAIKAN: mahasiswa membaca soal dari BUNDEL (lihat di bawah), bukan dari koleksi ini.
+    // Dulu siapa pun (tanpa login) bisa membaca seluruh koleksi soal dalam satu perintah
+    // = ribuan pembacaan sekaligus → kuota harian bisa dihabiskan orang iseng dalam hitungan menit.
     match /questions/{questionId} {
-      allow read: if true;
+      allow read: if isStaff();
       allow write: if isAdmin();
       match /history/{historyId} {
         allow read, write: if isAdmin();
@@ -64,16 +80,75 @@ service cloud.firestore {
     }
 
     // ---------- Pengaduan: siapa pun boleh mengirim; hanya admin yang membaca/mengelola ----------
+    // PERBAIKAN: dulu hanya "description" yang dibatasi; kolom lain bisa diisi teks sebesar 1 MB
+    // dan kolom asing bebas ditambahkan. Sekarang bentuk & panjang tiap kolom diperiksa,
+    // "notified" wajib false (supaya email notifikasi tidak bisa dilewati),
+    // dan email pelapor tidak bisa dipalsukan (harus kosong atau email akun yang sedang login).
     match /reports/{reportId} {
-      allow create: if request.resource.data.status == 'open'
-                    && request.resource.data.description is string
-                    && request.resource.data.description.size() <= 2000;
+      allow create: if request.resource.data.keys().hasOnly([
+                         'moduleId', 'moduleTitle', 'questionId', 'questionPreview', 'category',
+                         'reporterName', 'reporterEmail', 'description',
+                         'status', 'notified', 'createdAtMs', 'created_at',
+                         'wantsReply', 'reporterUid', 'attachments'])
+                    && request.resource.data.status == 'open'
+                    && request.resource.data.notified == false
+                    && shortStr(request.resource.data.description, 2000)
+                    && request.resource.data.description.size() > 0
+                    && shortStr(request.resource.data.questionId, 200)
+                    && optStr(request.resource.data, 'moduleId', 200)
+                    && optStr(request.resource.data, 'moduleTitle', 200)
+                    && optStr(request.resource.data, 'questionPreview', 300)
+                    && optStr(request.resource.data, 'category', 120)
+                    && optStr(request.resource.data, 'reporterName', 120)
+                    && (!('reporterEmail' in request.resource.data)
+                        || request.resource.data.reporterEmail == ''
+                        || (signedIn() && request.resource.data.reporterEmail.lower() == myEmail()))
+                    && (!('createdAtMs' in request.resource.data) || request.resource.data.createdAtMs is number)
+                    // Lampiran bukti: maks 2, hanya gambar dari Cloudinary milik situs ini
+                    && (!('attachments' in request.resource.data) || (
+                         request.resource.data.attachments is list
+                         && request.resource.data.attachments.size() <= 2
+                         && (request.resource.data.attachments.size() < 1 || cldUrl(request.resource.data.attachments[0]))
+                         && (request.resource.data.attachments.size() < 2 || cldUrl(request.resource.data.attachments[1]))))
+                    // Minta balasan: wajib login, dan uid/email harus milik akun yang sedang login
+                    && (!('reporterUid' in request.resource.data) || (signedIn() && request.resource.data.reporterUid == request.auth.uid))
+                    && (!('wantsReply' in request.resource.data) || request.resource.data.wantsReply == false
+                        || (request.resource.data.wantsReply == true && signedIn()
+                            && request.resource.data.reporterUid == request.auth.uid
+                            && request.resource.data.reporterEmail.lower() == myEmail()));
       allow read, update, delete: if isAdmin();
     }
 
+    // ---------- Statistik per soal (persen benar & sebaran pilihan) ----------
+    // Siapa pun (termasuk Guest) boleh MENAMBAH data saat sesi selesai; hanya admin yang membaca.
+    // Bentuk dokumen dibatasi supaya tidak bisa dipakai menyimpan data sembarangan.
+    match /stats/{moduleId} {
+      allow read: if isAdmin();
+      allow create, update: if exists(/databases/$(database)/documents/modules/$(moduleId))
+                    && request.resource.data.keys().hasOnly(['q', 'updatedAtMs'])
+                    && request.resource.data.q is map
+                    && request.resource.data.q.size() <= 3000
+                    && request.resource.data.updatedAtMs is number;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Kotak masuk balasan laporan: hanya pemiliknya yang membaca, hanya admin yang menulis ----------
+    match /inbox/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if isAdmin();
+    }
+
     // ---------- Sesi latihan: milik pengguna masing-masing ----------
+    // PERBAIKAN: batasi ukuran supaya satu akun tidak bisa memenuhi penyimpanan 1 GB.
+    // (Modul terbesar saat ini ±700 soal; batas 3000 memberi ruang lega.)
     match /users/{uid}/sessions/{sessionId} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+                    && request.resource.data.questionIds is list
+                    && request.resource.data.questionIds.size() <= 3000
+                    && (!('answers' in request.resource.data)
+                        || (request.resource.data.answers is map && request.resource.data.answers.size() <= 3000))
+                    && optStr(request.resource.data, 'moduleTitle', 300);
     }
   }
 }

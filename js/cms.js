@@ -183,6 +183,7 @@ export const DEFAULT_CMS = {
     categories: [
       "Gambar Preparat / Soal Tidak Muncul",
       "Kunci Jawaban Salah",
+      "Saya Belum Paham Pembahasannya",
       "Variasi / Sinonim Jawaban Praktikum Kurang",
       "Pembahasan / Mnemonic Kurang Tepat",
       "Typo / Salah Ketik Soal",
